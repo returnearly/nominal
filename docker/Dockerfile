@@ -37,11 +37,8 @@ EXPOSE 8080 8443
 FROM php-base AS app
 
 COPY --chown=www-data:www-data composer.json composer.lock ./
-RUN --mount=type=secret,id=github_token,required=false,mode=0444 \
-    if [ -f /run/secrets/github_token ]; then \
-      export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"$(cat /run/secrets/github_token)\"}}"; \
-    fi \
-    && composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
+# Railway's Dockerfile builder rejects BuildKit secret mounts.
+RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
     || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
     || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader
 
