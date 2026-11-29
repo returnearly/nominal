@@ -4,6 +4,8 @@ use App\Http\Controllers\MetricsController;
 use App\Http\Controllers\StatusPageController;
 use Illuminate\Support\Facades\Route;
 
+// RestrictStatusPageHost allows a custom domain to reach only `/`,
+// `/incidents/{incident}`, and `POST /unlock`.
 Route::get('/', [StatusPageController::class, 'home']);
 
 Route::get('/status/{slug}', [StatusPageController::class, 'showBySlug'])->name('status.show');

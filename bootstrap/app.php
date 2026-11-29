@@ -3,6 +3,7 @@
 use App\Http\Middleware\AuthenticateAnonymousOperator;
 use App\Http\Middleware\AuthenticateBroadcastSubscriber;
 use App\Http\Middleware\LoginCloudflareInterfaceUser;
+use App\Http\Middleware\RestrictStatusPageHost;
 use Filament\Facades\Filament;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
@@ -30,6 +31,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
+        $middleware->append(RestrictStatusPageHost::class);
 
         $middleware->redirectGuestsTo(function (Request $request): ?string {
             $login = Filament::getLoginUrl();

@@ -10,6 +10,7 @@ use App\Models\IncidentUpdate;
 use App\Models\MaintenanceWindow;
 use App\Models\Monitor;
 use App\Models\StatusPage;
+use App\Models\User;
 
 it('redirects the app host home page to the admin panel', function () {
     $this->get('/')->assertRedirect('/admin');
@@ -150,9 +151,171 @@ it('serves a published page at / on its custom domain', function () {
 it('does not serve unpublished custom domains', function () {
     config(['app.url' => 'http://nominal.test']);
 
-    StatusPage::factory()->unpublished()->onDomain('status.acme.test')->create();
+    StatusPage::factory()->unpublished()->onDomain('status.acme.test')->create([
+        'slug' => 'acme',
+    ]);
 
     $this->get('http://status.acme.test/')->assertNotFound();
+    $this->get('http://status.acme.test/admin')->assertNotFound();
+    $this->get('http://status.acme.test/status/acme')->assertNotFound();
+});
+
+it('serves only that status page on its custom domain', function () {
+    config(['app.url' => 'http://nominal.test']);
+
+    $page = StatusPage::factory()->onDomain('status.acme.test')->create([
+        'name' => 'Acme Status',
+        'slug' => 'acme',
+    ]);
+    $other = StatusPage::factory()->onDomain('status.other.test')->create([
+        'name' => 'Other Status',
+        'slug' => 'other',
+    ]);
+    $incident = Incident::factory()->create([
+        'status_page_id' => $page->id,
+        'title' => 'Edge outage',
+    ]);
+    $foreign = Incident::factory()->create([
+        'status_page_id' => $other->id,
+        'title' => 'Secret incident',
+    ]);
+    $monitor = Monitor::factory()->create();
+    $user = User::factory()->create();
+
+    $this->get('http://status.acme.test/')
+        ->assertOk()
+        ->assertSee('Acme Status')
+        ->assertDontSee('Other Status')
+        ->assertDontSee('/admin', false)
+        ->assertDontSee('/status/', false);
+
+    $this->get('http://STATUS.ACME.TEST:8443/')
+        ->assertOk()
+        ->assertSee('Acme Status');
+
+    $this->get('http://status.acme.test/incidents/'.$incident->id)
+        ->assertOk()
+        ->assertSee('Edge outage');
+
+    $this->get('http://status.acme.test/incidents/'.$foreign->id)
+        ->assertNotFound()
+        ->assertDontSee('Secret incident');
+
+    $this->get('http://status.acme.test/status/acme')->assertNotFound();
+    $this->get('http://status.acme.test/status/other')->assertNotFound();
+    $this->get('http://status.acme.test/status/acme/incidents/'.$incident->id)->assertNotFound();
+    $this->get('http://status.acme.test/incidents/not-a-uuid')->assertNotFound();
+    $this->get('http://status.acme.test/incidents/'.$incident->id.'/edit')->assertNotFound();
+    $this->post('http://status.acme.test/')->assertNotFound();
+    $this->get('http://status.acme.test/unlock')->assertNotFound();
+
+    $this->get('http://status.other.test/')
+        ->assertOk()
+        ->assertSee('Other Status')
+        ->assertDontSee('Acme Status');
+
+    $this->get('http://status.acme.test/admin')->assertNotFound();
+    $this->get('http://status.acme.test/admin/login')->assertNotFound();
+    $this->actingAs($user)
+        ->get('http://status.acme.test/admin/monitors')
+        ->assertNotFound();
+
+    $this->get('http://status.acme.test/metrics')->assertNotFound();
+    $this->get('http://status.acme.test/up')->assertNotFound();
+    $this->get('http://status.acme.test/embed/badges/'.$monitor->id.'/status.svg')->assertNotFound();
+    $this->postJson('http://status.acme.test/graphql', [
+        'query' => '{ statusPages { slug } }',
+    ])->assertNotFound();
+    $this->withToken($user->createToken('graphql')->plainTextToken)
+        ->postJson('http://status.acme.test/graphql', [
+            'query' => '{ statusPages { slug } }',
+        ])
+        ->assertNotFound();
+    $this->getJson('http://status.acme.test/api/heartbeat/token')->assertNotFound();
+    $this->post('http://status.acme.test/livewire/update')->assertNotFound();
+    $this->post('http://status.acme.test/broadcasting/auth')->assertNotFound();
+});
+
+it('treats a request as a status page host when any host header matches a custom domain', function () {
+    config(['app.url' => 'http://nominal.test']);
+
+    StatusPage::factory()->onDomain('status.acme.test')->create();
+
+    $this->withHeader('X-Forwarded-Host', 'nominal.test')
+        ->get('http://status.acme.test/admin')
+        ->assertNotFound();
+
+    $this->withHeader('X-Forwarded-Host', 'status.acme.test')
+        ->get('http://nominal.test/admin')
+        ->assertNotFound();
+});
+
+it('keeps the application host available when a status page has a custom domain', function () {
+    config(['app.url' => 'http://nominal.test']);
+
+    StatusPage::factory()->onDomain('status.acme.test')->create([
+        'name' => 'Acme Status',
+        'slug' => 'acme',
+    ]);
+    StatusPage::factory()->create([
+        'name' => 'Other Status',
+        'slug' => 'other',
+    ]);
+
+    $this->get('http://nominal.test/')
+        ->assertRedirect('/admin');
+
+    $this->get('http://nominal.test/status/acme')
+        ->assertOk()
+        ->assertSee('Acme Status');
+
+    $this->get('http://nominal.test/status/other')
+        ->assertOk()
+        ->assertSee('Other Status');
+
+    $this->get('http://nominal.test/up')->assertOk();
+
+    $this->get('http://monitoring.test/admin')->assertRedirect();
+    $this->get('http://monitoring.test/status/other')
+        ->assertOk()
+        ->assertSee('Other Status');
+});
+
+it('accepts the status page password on its custom domain', function () {
+    config(['app.url' => 'http://nominal.test']);
+
+    StatusPage::factory()->passwordProtected('secret')->onDomain('status.acme.test')->create([
+        'name' => 'Private Status',
+        'slug' => 'private',
+    ]);
+
+    $this->get('http://status.acme.test/')
+        ->assertOk()
+        ->assertSee('This status page is password protected.')
+        ->assertDontSee('All systems operational');
+
+    $this->from('http://status.acme.test/')
+        ->post('http://status.acme.test/unlock', [
+            'password' => 'nope',
+            '_token' => csrf_token(),
+        ])
+        ->assertUnprocessable()
+        ->assertSee('That password is incorrect.');
+
+    $this->from('http://status.acme.test/')
+        ->post('http://status.acme.test/unlock', [
+            'password' => 'secret',
+            '_token' => csrf_token(),
+        ])
+        ->assertRedirect('/');
+
+    $this->get('http://status.acme.test/')
+        ->assertOk()
+        ->assertSee('Private Status')
+        ->assertSee('All systems operational');
+
+    $this->get('http://status.acme.test/admin')->assertNotFound();
+    $this->get('http://status.acme.test/status/private')->assertNotFound();
 });
 
 it('shows monitors under an active maintenance window', function () {
