@@ -17,9 +17,9 @@
             </div>
             <p class="nm-incident-meta">
                 {{ $incident->impact->getLabel() }} impact
-                · Started {{ $incident->started_at->toDayDateTimeString() }}
+                · Started <x-local-time :at="$incident->started_at" />
                 @if ($incident->resolved_at)
-                    · Resolved {{ $incident->resolved_at->toDayDateTimeString() }}
+                    · Resolved <x-local-time :at="$incident->resolved_at" />
                 @endif
             </p>
 
@@ -34,7 +34,7 @@
                 @forelse ($incident->updates as $update)
                     <section class="nm-update">
                         <strong>{{ $update->status->getLabel() }}</strong>
-                        <p class="nm-incident-meta">{{ $update->posted_at->toDayDateTimeString() }}</p>
+                        <p class="nm-incident-meta"><x-local-time :at="$update->posted_at" /></p>
                         <p class="nm-incident-message">{{ $update->message }}</p>
                     </section>
                 @empty

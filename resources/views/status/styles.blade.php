@@ -102,6 +102,7 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
+            flex-wrap: wrap;
             gap: 1rem;
             margin-bottom: 1.5rem;
             padding: 1rem 1.15rem;
@@ -132,8 +133,10 @@
         }
 
         .nm-banner-time {
+            margin-left: auto;
             font-size: 0.78rem;
             font-weight: 500;
+            white-space: nowrap;
             opacity: 0.8;
         }
 

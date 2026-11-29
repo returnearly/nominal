@@ -11,7 +11,7 @@
 
         <div class="nm-banner" data-health="{{ $snapshot->health->value }}">
             <span>{{ $snapshot->health->getLabel() }}</span>
-            <span class="nm-banner-time">{{ now()->toDayDateTimeString() }}</span>
+            <x-local-time :at="now()" class="nm-banner-time" />
         </div>
 
         @if (filled($page->description))
@@ -50,7 +50,7 @@
                         </div>
                         <p class="nm-incident-meta">
                             @if ($window->ends_at)
-                                Until {{ $window->ends_at->toDayDateTimeString() }}
+                                Until <x-local-time :at="$window->ends_at" />
                             @else
                                 In progress
                             @endif
@@ -72,7 +72,7 @@
                             <h3 class="nm-incident-title">{{ $incident->title }}</h3>
                             <x-monitor.status-badge :status="$incident->status->value" />
                         </div>
-                        <p class="nm-incident-meta">Starts {{ $incident->started_at->toDayDateTimeString() }}</p>
+                        <p class="nm-incident-meta">Starts <x-local-time :at="$incident->started_at" /></p>
                     </a>
                 @endforeach
                 @foreach ($snapshot->scheduledWindows as $window)
@@ -81,7 +81,7 @@
                             <h3 class="nm-incident-title">{{ $window->title }}</h3>
                             <x-monitor.status-badge status="scheduled" />
                         </div>
-                        <p class="nm-incident-meta">Starts {{ $window->starts_at->toDayDateTimeString() }}</p>
+                        <p class="nm-incident-meta">Starts <x-local-time :at="$window->starts_at" /></p>
                         @if (filled($window->message))
                             <p class="nm-incident-message">{{ $window->message }}</p>
                         @endif
