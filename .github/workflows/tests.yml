@@ -23,3 +23,5 @@ jobs:
           php artisan key:generate
       - name: Run tests
         run: php artisan test
+      - name: Test status page local time
+        run: node --test tests/js/status-local-time.test.mjs

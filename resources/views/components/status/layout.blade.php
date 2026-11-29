@@ -24,5 +24,8 @@
     </head>
     <body {{ $attributes->class(['nm-status', 'dark' => $page->theme->value === 'dark']) }}>
         {{ $slot }}
+        <script>
+            {!! file_get_contents(resource_path('js/status-local-time.js')) !!}
+        </script>
     </body>
 </html>

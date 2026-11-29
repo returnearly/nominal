@@ -5,12 +5,14 @@ declare(strict_types=1);
 use App\Enums\IncidentImpact;
 use App\Enums\IncidentStatus;
 use App\Enums\MonitorStatus;
+use App\Models\CheckResult;
 use App\Models\Incident;
 use App\Models\IncidentUpdate;
 use App\Models\MaintenanceWindow;
 use App\Models\Monitor;
 use App\Models\StatusPage;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 
 it('redirects the app host home page to the admin panel', function () {
     $this->get('/')->assertRedirect('/admin');
@@ -364,6 +366,75 @@ it('does not treat a down monitor as an outage while it is under maintenance', f
         ->assertSee('Site-wide maintenance')
         ->assertSee('All checks paused.')
         ->assertDontSee('Major outage');
+});
+
+it('renders status page times so the browser can show them in local time', function () {
+    $this->travelTo(Carbon::parse('2026-11-29 14:30:00'));
+
+    $page = StatusPage::factory()->create(['slug' => 'acme']);
+    $monitor = Monitor::factory()->create(['status' => MonitorStatus::Up]);
+    $page->listings()->create([
+        'monitor_id' => $monitor->id,
+        'sort' => 0,
+    ]);
+    CheckResult::factory()->create([
+        'monitor_id' => $monitor->id,
+        'checked_at' => Carbon::parse('2026-11-29 13:05:45'),
+    ]);
+    Incident::factory()->scheduled()->create([
+        'status_page_id' => $page->id,
+        'title' => 'Database upgrade',
+        'started_at' => Carbon::parse('2026-11-30 09:00:00'),
+    ]);
+    MaintenanceWindow::factory()->withMonitors([$monitor])->create([
+        'title' => 'Active maintenance',
+        'starts_at' => Carbon::parse('2026-11-29 14:00:00'),
+        'ends_at' => Carbon::parse('2026-11-29 18:00:00'),
+    ]);
+    MaintenanceWindow::factory()->withMonitors([$monitor])->create([
+        'title' => 'Cluster upgrade',
+        'starts_at' => Carbon::parse('2026-11-30 01:00:00'),
+        'ends_at' => Carbon::parse('2026-11-30 03:00:00'),
+    ]);
+    $resolved = Incident::factory()->resolved()->create([
+        'status_page_id' => $page->id,
+        'title' => 'Checkout errors',
+        'started_at' => Carbon::parse('2026-11-29 12:15:00'),
+        'resolved_at' => Carbon::parse('2026-11-29 13:45:00'),
+    ]);
+    IncidentUpdate::factory()->create([
+        'incident_id' => $resolved->id,
+        'message' => 'Traffic has recovered.',
+        'posted_at' => Carbon::parse('2026-11-29 12:20:00'),
+    ]);
+
+    $html = $this->get('/status/acme')->assertOk()->getContent();
+
+    expect($html)
+        ->toContain('datetime="2026-11-29T14:30:00+00:00"')
+        ->toContain('datetime="2026-11-29T13:05:45+00:00"')
+        ->toContain('datetime="2026-11-30T09:00:00+00:00"')
+        ->toContain('datetime="2026-11-29T18:00:00+00:00"')
+        ->toContain('datetime="2026-11-30T01:00:00+00:00"')
+        ->toContain('data-local-time="day"')
+        ->toContain('data-local-time="datetime"')
+        ->toContain('Sun, Nov 29, 2026 2:30 PM')
+        ->toContain('Sun, Nov 29, 2026 6:00 PM')
+        ->toContain('Mon, Nov 30, 2026 1:00 AM')
+        ->toContain('Mon, Nov 30, 2026 9:00 AM')
+        ->toContain('2026-11-29 13:05:45')
+        ->toContain('localizeStatusTimes');
+
+    $incident = $this->get('/status/acme/incidents/'.$resolved->id)->assertOk()->getContent();
+
+    expect($incident)
+        ->toContain('datetime="2026-11-29T12:15:00+00:00"')
+        ->toContain('datetime="2026-11-29T13:45:00+00:00"')
+        ->toContain('datetime="2026-11-29T12:20:00+00:00"')
+        ->toContain('Sun, Nov 29, 2026 12:15 PM')
+        ->toContain('Sun, Nov 29, 2026 1:45 PM')
+        ->toContain('Sun, Nov 29, 2026 12:20 PM')
+        ->toContain('localizeStatusTimes');
 });
 
 it('lists upcoming maintenance windows separately from active ones', function () {

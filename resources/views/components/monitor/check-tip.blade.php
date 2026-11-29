@@ -4,7 +4,7 @@
 
 <span class="nm-beat-tip" role="tooltip">
     <span class="nm-beat-tip-k">TIMESTAMP</span>
-    <span>{{ $check->checked_at?->toDateTimeString() ?? 'Unknown' }}</span>
+    <x-local-time :at="$check->checked_at" format="datetime">Unknown</x-local-time>
     <span class="nm-beat-tip-k">RESPONSE TIME</span>
     <span>{{ \App\Actions\FormatMilliseconds::make()->handle($check->latency_ms) ?? 'n/a' }}</span>
     @if (filled($check->message))
