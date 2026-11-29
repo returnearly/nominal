@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Enums\IncidentImpact;
+use App\Enums\IncidentStatus;
 use App\Enums\StatusPageTheme;
 use App\Filament\Resources\StatusPages\Pages\CreateStatusPage;
 use App\Filament\Resources\StatusPages\Pages\EditStatusPage;
 use App\Filament\Resources\StatusPages\Pages\ListStatusPages;
+use App\Filament\Resources\StatusPages\RelationManagers\IncidentsRelationManager;
+use App\Models\Incident;
 use App\Models\Monitor;
 use App\Models\StatusPage;
 use App\Models\User;
@@ -74,6 +78,50 @@ it('hides the open action on unpublished pages', function () {
     Livewire::actingAs($user)
         ->test(EditStatusPage::class, ['record' => $page->id])
         ->assertActionHidden('open');
+});
+
+it('creates an incident from the status page', function () {
+    $user = User::factory()->create();
+    $page = StatusPage::factory()->create(['name' => 'Acme Status', 'slug' => 'acme']);
+    $monitor = Monitor::factory()->create(['name' => 'Payments API']);
+    $page->listings()->create(['monitor_id' => $monitor->id, 'sort' => 0]);
+
+    Livewire::actingAs($user)
+        ->test(IncidentsRelationManager::class, [
+            'ownerRecord' => $page,
+            'pageClass' => EditStatusPage::class,
+        ])
+        ->callTableAction('create', data: [
+            'title' => 'API latency',
+            'status' => IncidentStatus::Investigating->value,
+            'impact' => IncidentImpact::Minor->value,
+            'started_at' => now()->subMinutes(5)->toDateTimeString(),
+            'monitors' => [$monitor->id],
+            'updates' => [
+                [
+                    'status' => IncidentStatus::Investigating->value,
+                    'posted_at' => now()->subMinutes(5)->toDateTimeString(),
+                    'message' => 'We are investigating elevated latency.',
+                ],
+            ],
+        ])
+        ->assertHasNoTableActionErrors();
+
+    $incident = Incident::query()->where('title', 'API latency')->first();
+
+    expect($incident)->not->toBeNull()
+        ->and($incident?->status_page_id)->toBe($page->id)
+        ->and($incident?->status)->toBe(IncidentStatus::Investigating)
+        ->and($incident?->impact)->toBe(IncidentImpact::Minor)
+        ->and($incident?->updates)->toHaveCount(1)
+        ->and($incident?->updates->first()?->message)->toBe('We are investigating elevated latency.')
+        ->and($incident?->monitors->pluck('id')->all())->toBe([$monitor->id]);
+
+    $this->actingAs($user)
+        ->get('/status/acme')
+        ->assertOk()
+        ->assertSee('API latency')
+        ->assertSee('We are investigating elevated latency.');
 });
 
 it('lists status pages in the Filament table', function () {
