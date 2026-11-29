@@ -46,6 +46,26 @@ it('lists incidents without opening a status page', function () {
         ->assertSee('Acme Status');
 });
 
+it('opens the create incident page when monitors store tags', function () {
+    $user = User::factory()->create();
+    $page = StatusPage::factory()->create();
+    $monitor = Monitor::factory()->create([
+        'name' => 'Payments API',
+        'tags' => ['prod', 'api'],
+    ]);
+    $page->listings()->create(['monitor_id' => $monitor->id, 'sort' => 0]);
+
+    expect($monitor->fresh()?->tags)->toBe(['prod', 'api'])
+        ->and(Monitor::query()->tagged('prod')->whereKey($monitor->id)->exists())->toBeTrue();
+
+    Livewire::actingAs($user)
+        ->test(CreateIncident::class)
+        ->fillForm([
+            'status_page_id' => $page->id,
+        ])
+        ->assertSee('Payments API');
+});
+
 it('creates an incident from the incidents page', function () {
     $user = User::factory()->create();
     $page = StatusPage::factory()->create(['name' => 'Acme Status', 'slug' => 'acme']);
