@@ -99,7 +99,7 @@ final class StatusPageResource extends Resource
                         ->maxLength(255)
                         ->unique(ignoreRecord: true)
                         ->dehydrateStateUsing(fn (?string $state): ?string => StatusPage::normalizeDomain($state))
-                        ->helperText('CNAME this hostname to Nominal. The status page is served at / on that host.')
+                        ->helperText('CNAME this hostname to Nominal. That host serves only this status page.')
                         ->columnSpanFull(),
                     Toggle::make('password_protected')
                         ->label('Password protect')
