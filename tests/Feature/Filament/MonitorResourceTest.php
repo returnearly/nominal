@@ -26,6 +26,7 @@ use App\Models\Probe;
 use App\Models\User;
 use App\Support\DownMonitorFavicon;
 use App\Support\ReverbBrowser;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Livewire\Livewire;
@@ -129,6 +130,55 @@ it('searches monitors across all pages by name, target, description, and tags', 
         ->assertCanNotSeeTableRecords([$firstPageMonitor])
         ->searchTable($firstPageMonitor->name)
         ->assertCanSeeTableRecords([$firstPageMonitor]);
+});
+
+it('searches monitors without matching letter case', function () {
+    $user = User::factory()->create();
+
+    $monitor = Monitor::factory()->create([
+        'name' => 'Atlantis',
+        'target' => 'https://Status.Atlantis.example/health',
+        'description' => 'Primary Atlantis probe',
+        'tags' => ['Atlantis-Core'],
+    ]);
+
+    $other = Monitor::factory()->create([
+        'name' => 'Unrelated',
+        'target' => 'https://other.example',
+        'description' => 'nothing to see',
+        'tags' => ['other'],
+    ]);
+
+    $component = Livewire::actingAs($user)
+        ->test(ListMonitors::class)
+        ->loadTable()
+        ->searchTable('atlantis')
+        ->assertCanSeeTableRecords([$monitor])
+        ->assertCanNotSeeTableRecords([$other]);
+
+    $query = $component->instance()->getFilteredTableQuery();
+    $query->getQuery()->grammar = new PostgresGrammar($query->getConnection());
+
+    expect($query->toSql())->toContain('ilike')
+        ->and($query->toSql())->toContain('CAST(tags AS TEXT)');
+
+    Livewire::actingAs($user)
+        ->test(ListMonitors::class)
+        ->loadTable()
+        ->searchTable('STATUS.ATLANTIS')
+        ->assertCanSeeTableRecords([$monitor]);
+
+    Livewire::actingAs($user)
+        ->test(ListMonitors::class)
+        ->loadTable()
+        ->searchTable('primary atlantis')
+        ->assertCanSeeTableRecords([$monitor]);
+
+    Livewire::actingAs($user)
+        ->test(ListMonitors::class)
+        ->loadTable()
+        ->searchTable('atlantis-core')
+        ->assertCanSeeTableRecords([$monitor]);
 });
 
 it('lazy-loads widgets and defers table records', function () {

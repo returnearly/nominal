@@ -52,6 +52,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 final class MonitorResource extends Resource
@@ -479,10 +480,11 @@ final class MonitorResource extends Resource
                 $like = '%'.$search.'%';
 
                 $query->where(function (Builder $query) use ($like): void {
-                    $query->where('name', 'like', $like)
-                        ->orWhere('target', 'like', $like)
-                        ->orWhere('description', 'like', $like)
-                        ->orWhere('tags', 'like', $like);
+                    $query->whereLike('name', $like)
+                        ->orWhereLike('target', $like)
+                        ->orWhereLike('description', $like)
+                        // Tags are jsonb on Postgres, which cannot use LIKE directly.
+                        ->orWhereLike(DB::raw('CAST(tags AS TEXT)'), $like);
                 });
             })
             ->filters([
