@@ -2,7 +2,7 @@
 
 mod database;
 mod database_url;
-mod dialer;
+pub(crate) mod dialer;
 mod dns;
 mod dns_message;
 mod domain_expiration;
@@ -16,7 +16,7 @@ mod redis_protocol;
 mod socket;
 mod socket_address;
 mod tls;
-mod url_parts;
+pub(crate) mod url_parts;
 mod websocket;
 mod whois;
 

@@ -1,0 +1,78 @@
+mod check_database;
+mod check_dns;
+mod check_heartbeat;
+mod check_http;
+mod check_monitor;
+mod check_ping;
+mod check_tcp;
+mod check_tls;
+mod check_udp;
+mod check_websocket;
+mod evaluate_check_conditions;
+mod lookup_domain_expiration;
+
+use std::time::Duration;
+
+use crate::checking::{ProbeResult, SocketOutcome};
+use crate::conditions::CheckContext;
+use crate::models::Monitor;
+
+pub use check_database::CheckDatabase;
+pub use check_dns::CheckDns;
+pub use check_heartbeat::CheckHeartbeat;
+pub use check_http::CheckHttp;
+pub use check_monitor::{CheckMonitor, CheckTransports};
+pub use check_ping::CheckPing;
+pub use check_tcp::CheckTcp;
+pub use check_tls::CheckTls;
+pub use check_udp::CheckUdp;
+pub use check_websocket::CheckWebSocket;
+pub use evaluate_check_conditions::{EvaluateCheckConditions, Evaluation};
+pub use lookup_domain_expiration::{LookupDomainExpiration, detect_domain_expiration_condition};
+
+/// The monitor's timeout; PHP stream timeouts of zero still wait briefly, so never go below a second.
+pub(crate) fn timeout(monitor: &Monitor) -> Duration {
+    Duration::from_secs(u64::try_from(monitor.timeout_seconds).unwrap_or(0).max(1))
+}
+
+/// Seconds until `expires_at`, like PHP's `$expiresAt->getTimestamp() - time()`.
+pub(crate) fn seconds_until(expires_at: Option<laravel::time::Timestamp>) -> Option<i64> {
+    expires_at.map(|expires_at| expires_at.as_second() - crate::checking::now().as_second())
+}
+
+/// The shared tail of every socket-style check: evaluate conditions over the outcome and build the result.
+pub(crate) async fn socket_result(
+    conditions: &EvaluateCheckConditions,
+    monitor: &Monitor,
+    expressions: &[String],
+    outcome: SocketOutcome,
+    context: CheckContext,
+) -> ProbeResult {
+    let error = if outcome.connected { None } else { outcome.message.clone() };
+    let evaluation = conditions.handle(monitor, expressions, context, error).await;
+
+    ProbeResult {
+        success: evaluation.success,
+        connected: outcome.connected,
+        latency_ms: outcome.latency_ms,
+        http_status: None,
+        resolved_ip: outcome.ip,
+        certificate_expires_at: outcome.certificate_expires_at,
+        message: evaluation.message,
+        condition_results: evaluation.outcomes,
+        response_body: outcome.body,
+        domain_expires_at: evaluation.domain_expires_at,
+    }
+}
+
+/// The context every raw socket check exposes: the reply as both `[BODY]` and the raw body.
+pub(crate) fn socket_context(outcome: &SocketOutcome) -> CheckContext {
+    CheckContext {
+        response_time_ms: outcome.latency_ms,
+        ip: outcome.ip.clone(),
+        connected: outcome.connected,
+        body: outcome.body.clone().map_or(serde_json::Value::Null, serde_json::Value::String),
+        raw_body: outcome.body.clone(),
+        ..CheckContext::default()
+    }
+}
