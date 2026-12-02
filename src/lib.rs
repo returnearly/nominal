@@ -3,7 +3,7 @@ mod app;
 pub mod checking;
 pub mod conditions;
 pub mod config;
-pub mod console;
+mod console;
 pub mod enums;
 pub mod events;
 pub mod http;
@@ -12,6 +12,7 @@ pub mod listeners;
 pub mod mail;
 pub mod models;
 pub mod notifications;
+pub mod reports;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
