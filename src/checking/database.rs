@@ -5,10 +5,10 @@ use async_trait::async_trait;
 use futures::TryStreamExt;
 use serde_json::Value;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgValueFormat};
 use sqlx::types::time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
 use sqlx::types::{BigDecimal, JsonValue, Uuid};
-use sqlx::{AssertSqlSafe, Column, ConnectOptions, Connection, Either, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::payload::Payload;
 use super::proxy_tunnel::resolve_ipv4;
@@ -271,7 +271,7 @@ fn mysql_value(row: &MySqlRow, index: usize) -> Value {
         u64 => Value::from,
         f64 => float,
         f32 => |value| float(f64::from(value)),
-        BigDecimal => |value| Value::String(value.to_string()),
+        BigDecimal => |value| Value::String(value.to_plain_string()),
         PrimitiveDateTime => |value| Value::String(datetime(value)),
         OffsetDateTime => |value| Value::String(datetime(PrimitiveDateTime::new(value.date(), value.time()))),
         Date => |value| Value::String(date(value)),
@@ -286,6 +286,10 @@ fn mysql_value(row: &MySqlRow, index: usize) -> Value {
 
 /// Decode a PostgreSQL column into the JSON PHP's PDO would produce.
 fn postgres_value(row: &PgRow, index: usize) -> Value {
+    if let Some(json) = postgres_json_text(row, index) {
+        return json;
+    }
+
     decode_first!(row, index,
         bool => Value::Bool,
         i16 => Value::from,
@@ -293,7 +297,7 @@ fn postgres_value(row: &PgRow, index: usize) -> Value {
         i64 => Value::from,
         f32 => |value| float(f64::from(value)),
         f64 => float,
-        BigDecimal => |value| Value::String(value.to_string()),
+        BigDecimal => |value| Value::String(postgres_numeric(row, index, &value)),
         String => Value::String,
         Uuid => |value| Value::String(value.to_string()),
         JsonValue => |value| Value::String(value.to_string()),
@@ -305,6 +309,44 @@ fn postgres_value(row: &PgRow, index: usize) -> Value {
     );
 
     Value::Null
+}
+
+/// JSON and JSONB columns as the server's own text, which is what PDO returns (`{"x": 1}` for JSONB).
+fn postgres_json_text(row: &PgRow, index: usize) -> Option<Value> {
+    let name = row.columns().get(index)?.type_info().name();
+    let skip = match name {
+        "JSON" => 0,
+        "JSONB" => 1,
+        _ => return None,
+    };
+
+    let raw = row.try_get_raw(index).ok()?;
+
+    if raw.is_null() {
+        return Some(Value::Null);
+    }
+
+    let bytes = raw.as_bytes().ok()?;
+
+    match raw.format() {
+        PgValueFormat::Binary => Some(Value::String(lossy(bytes.get(skip..)?))),
+        PgValueFormat::Text => Some(Value::String(lossy(bytes))),
+    }
+}
+
+/// Render NUMERIC with its display scale, as Postgres's text output does (`1.50`, not `1.5000`).
+fn postgres_numeric(row: &PgRow, index: usize, value: &BigDecimal) -> String {
+    let scale = row
+        .try_get_raw(index)
+        .ok()
+        .filter(|raw| raw.format() == PgValueFormat::Binary)
+        .and_then(|raw| raw.as_bytes().ok())
+        .and_then(|bytes| bytes.get(6..8).map(|scale| u16::from_be_bytes([scale[0], scale[1]])));
+
+    match scale {
+        Some(scale) => value.with_scale(i64::from(scale)).to_plain_string(),
+        None => value.to_plain_string(),
+    }
 }
 
 fn float(value: f64) -> Value {
