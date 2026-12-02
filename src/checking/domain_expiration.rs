@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
-use laravel::cache;
+use super::cache;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -210,7 +210,7 @@ impl RdapThenWhoisDomainExpirationReader {
     }
 
     async fn bootstrap(&self, timeout: Duration) -> BTreeMap<String, Vec<String>> {
-        if let Ok(Some(cached)) = cache::get::<BTreeMap<String, Vec<String>>>(BOOTSTRAP_KEY).await {
+        if let Some(cached) = cache::get::<BTreeMap<String, Vec<String>>>(BOOTSTRAP_KEY).await {
             if !cached.is_empty() {
                 return cached;
             }
@@ -251,7 +251,7 @@ impl RdapThenWhoisDomainExpirationReader {
         }
 
         if !map.is_empty() {
-            let _ = cache::put(BOOTSTRAP_KEY, &map, Duration::from_secs(86400)).await;
+            cache::put(BOOTSTRAP_KEY, &map, Duration::from_secs(86400)).await;
         }
 
         map
@@ -263,7 +263,7 @@ fn cache_key(hostname: &str) -> String {
 }
 
 async fn cached(hostname: &str) -> Option<(Timestamp, Timestamp)> {
-    let payload = cache::get::<CachedExpiration>(&cache_key(hostname)).await.ok()??;
+    let payload = cache::get::<CachedExpiration>(&cache_key(hostname)).await?;
 
     Some((payload.expires_at.parse().ok()?, payload.cached_until.parse().ok()?))
 }
@@ -291,7 +291,7 @@ async fn remember(hostname: &str, expires_at: Timestamp) {
         cached_until: cached_until.to_string(),
     };
 
-    let _ = cache::put(&cache_key(hostname), payload, Duration::from_secs(ttl as u64)).await;
+    cache::put(&cache_key(hostname), payload, Duration::from_secs(ttl as u64)).await;
 }
 
 fn timestamp(date: &DateTime<FixedOffset>) -> Option<Timestamp> {

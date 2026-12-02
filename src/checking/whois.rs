@@ -3,10 +3,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-use laravel::cache;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::ProbeError;
+use super::{ProbeError, cache};
 use super::dialer::connect_tcp;
 use crate::enums::IpFamily;
 
@@ -131,7 +130,7 @@ impl WhoisClient {
             return Some(iana);
         };
 
-        let _ = cache::put(&referral_key(&tld), &server, REFERRAL_TTL).await;
+        cache::put(&referral_key(&tld), &server, REFERRAL_TTL).await;
 
         self.transport.query(&server, hostname, timeout).await.ok()
     }
@@ -304,7 +303,7 @@ pub(crate) fn parse_free_form(value: &str) -> Option<DateTime<FixedOffset>> {
 }
 
 async fn referral(tld: &str) -> Option<String> {
-    if let Ok(Some(cached)) = cache::get::<String>(&referral_key(tld)).await {
+    if let Some(cached) = cache::get::<String>(&referral_key(tld)).await {
         if !cached.is_empty() {
             return Some(cached);
         }

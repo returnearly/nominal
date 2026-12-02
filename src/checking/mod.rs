@@ -1,5 +1,6 @@
 //! The probing engine: transports for every monitor type, the shared stream dialer, and protocol codecs.
 
+mod cache;
 mod database;
 mod database_url;
 pub(crate) mod dialer;
