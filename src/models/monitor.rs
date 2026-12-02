@@ -4,8 +4,9 @@ use laravel::crypt::Encrypted;
 use laravel::db::{Condition, Json};
 use laravel::model::{BelongsToMany, HasMany, model, update};
 use laravel::str::Uuid;
-use laravel::time::Timestamp;
+use laravel::time::{SignedDuration, Timestamp};
 
+use crate::checking::DatabaseUrl;
 use crate::enums::{DnsQueryType, HttpMethod, IpFamily, MonitorStatus, MonitorType};
 use crate::models::{
     CheckAggregate, CheckResult, Incident, MaintenanceWindow, MonitorCondition, MonitorNotificationChannel,
@@ -178,5 +179,48 @@ impl Monitor {
             .filter(|slug| self.heartbeat_slug_enabled && !slug.is_empty());
 
         slug.or(self.heartbeat_token.as_deref())
+    }
+
+    pub fn next_check_after(&self, from: Timestamp) -> Timestamp {
+        from + SignedDuration::from_secs(i64::from(self.interval_seconds))
+    }
+
+    pub fn heartbeat_is_running(&self) -> bool {
+        let cutoff = laravel::now().timestamp() - SignedDuration::from_secs(i64::from(self.interval_seconds));
+
+        self.heartbeat_started_at.is_some_and(|started| started > cutoff)
+    }
+
+    /// The target with any database password redacted, for places that show it outside the admin.
+    pub fn display_target(&self) -> String {
+        if !self.monitor_type.uses_database_url() {
+            return self.target.clone();
+        }
+
+        DatabaseUrl::parse(&self.target, self.monitor_type)
+            .map_or_else(|_| self.target.clone(), |url| url.redacted())
+    }
+
+    pub async fn active_maintenance_window(&self) -> laravel::Result<Option<MaintenanceWindow>> {
+        MaintenanceWindow::query()
+            .filter(MaintenanceWindow::active() & MaintenanceWindow::covers(self.id))
+            .order_by(MaintenanceWindow::starts_at.desc())
+            .first()
+            .await
+    }
+
+    pub async fn is_under_maintenance(&self) -> laravel::Result<bool> {
+        MaintenanceWindow::query()
+            .filter(MaintenanceWindow::active() & MaintenanceWindow::covers(self.id))
+            .exists()
+            .await
+    }
+
+    pub async fn effective_status(&self) -> laravel::Result<MonitorStatus> {
+        if self.is_under_maintenance().await? {
+            return Ok(MonitorStatus::Maintenance);
+        }
+
+        Ok(self.status)
     }
 }

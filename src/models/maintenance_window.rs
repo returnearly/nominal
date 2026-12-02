@@ -1,5 +1,5 @@
 use laravel::db::Condition;
-use laravel::model::{BelongsToMany, model};
+use laravel::model::{BelongsToMany, Relation as _, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
@@ -29,6 +29,11 @@ impl MaintenanceWindow {
         MaintenanceWindow::cancelled_at.is_null()
             & MaintenanceWindow::starts_at.le(now)
             & (MaintenanceWindow::ends_at.is_null() | MaintenanceWindow::ends_at.gt(now))
+    }
+
+    /// Windows that apply to every monitor, or that the given monitor is attached to.
+    pub fn covers(monitor_id: Uuid) -> Condition {
+        MaintenanceWindow::applies_to_all.eq(true) | MaintenanceWindow::monitors.exists_where(Monitor::id.eq(monitor_id))
     }
 
     pub fn is_active_at(&self, at: Timestamp) -> bool {
