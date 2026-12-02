@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::cache;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
-use super::cache;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -136,10 +136,10 @@ impl DomainExpirationReader for RdapThenWhoisDomainExpirationReader {
         let hostname = DomainHostname::from_target(hostname)?;
         let cached = cached(&hostname).await;
 
-        if let Some((expires_at, cached_until)) = cached {
-            if !should_refresh(expires_at, cached_until) {
-                return Some(expires_at);
-            }
+        if let Some((expires_at, cached_until)) = cached
+            && !should_refresh(expires_at, cached_until)
+        {
+            return Some(expires_at);
         }
 
         let looked_up = match self.rdap(&hostname, timeout).await {
@@ -173,7 +173,10 @@ impl RdapThenWhoisDomainExpirationReader {
 
         payload.get("events")?.as_array()?.iter().find_map(|event| {
             let action = event.get("eventAction").and_then(Value::as_str).unwrap_or_default();
-            let date = event.get("eventDate").and_then(Value::as_str).filter(|date| !date.is_empty())?;
+            let date = event
+                .get("eventDate")
+                .and_then(Value::as_str)
+                .filter(|date| !date.is_empty())?;
 
             if !action.eq_ignore_ascii_case("expiration") {
                 return None;
@@ -199,10 +202,10 @@ impl RdapThenWhoisDomainExpirationReader {
 
             let suffix = labels[labels.len() - length..].join(".");
 
-            if suffix.eq_ignore_ascii_case(tld) {
-                if let Some(url) = urls.first() {
-                    best = Some((length, url));
-                }
+            if suffix.eq_ignore_ascii_case(tld)
+                && let Some(url) = urls.first()
+            {
+                best = Some((length, url));
             }
         }
 
@@ -210,10 +213,10 @@ impl RdapThenWhoisDomainExpirationReader {
     }
 
     async fn bootstrap(&self, timeout: Duration) -> BTreeMap<String, Vec<String>> {
-        if let Some(cached) = cache::get::<BTreeMap<String, Vec<String>>>(BOOTSTRAP_KEY).await {
-            if !cached.is_empty() {
-                return cached;
-            }
+        if let Some(cached) = cache::get::<BTreeMap<String, Vec<String>>>(BOOTSTRAP_KEY).await
+            && !cached.is_empty()
+        {
+            return cached;
         }
 
         let payload = self.http.get_json(BOOTSTRAP_URL, timeout).await;

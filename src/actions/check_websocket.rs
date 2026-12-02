@@ -22,7 +22,11 @@ impl CheckWebSocket {
         let outcome = match SocketAddress::parse(&monitor.target, Some(if secure { 443 } else { 80 })) {
             Ok(address) => {
                 let request = WebSocketRequest {
-                    path: if address.path.is_empty() { "/".to_string() } else { address.path },
+                    path: if address.path.is_empty() {
+                        "/".to_string()
+                    } else {
+                        address.path
+                    },
                     host: address.host,
                     port: address.port,
                     secure,

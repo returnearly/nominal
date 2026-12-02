@@ -29,7 +29,11 @@ impl CheckPing {
             ..CheckContext::default()
         };
 
-        let error = if outcome.connected { None } else { outcome.message.clone() };
+        let error = if outcome.connected {
+            None
+        } else {
+            outcome.message.clone()
+        };
         let evaluation = self.conditions.handle(monitor, expressions, context, error).await;
 
         ProbeResult {

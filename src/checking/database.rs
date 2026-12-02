@@ -339,7 +339,11 @@ where
 
 async fn finish(started: Instant, url: &DatabaseUrl, inspected: Result<Payload, ProbeError>) -> SocketOutcome {
     match inspected {
-        Ok(payload) => SocketOutcome::ok(elapsed_ms(started), resolved_ip(&url.host).await, Some(payload.encode())),
+        Ok(payload) => SocketOutcome::ok(
+            elapsed_ms(started),
+            resolved_ip(&url.host).await,
+            Some(payload.encode()),
+        ),
         Err(error) => SocketOutcome::failed(Some(elapsed_ms(started)), error.0, None),
     }
 }

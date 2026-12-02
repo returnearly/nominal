@@ -52,8 +52,16 @@ impl DatabaseUrl {
             monitor_type,
             host: unbracket(&host).to_string(),
             port,
-            user: parts.user.as_deref().map(raw_url_decode).filter(|user| !user.is_empty()),
-            password: parts.pass.as_deref().map(raw_url_decode).filter(|pass| !pass.is_empty()),
+            user: parts
+                .user
+                .as_deref()
+                .map(raw_url_decode)
+                .filter(|user| !user.is_empty()),
+            password: parts
+                .pass
+                .as_deref()
+                .map(raw_url_decode)
+                .filter(|pass| !pass.is_empty()),
             database: database(parts.path.as_deref()),
             options: options(parts.query.as_deref()),
             scheme,

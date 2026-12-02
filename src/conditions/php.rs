@@ -127,7 +127,11 @@ pub(crate) fn float_to_string(value: f64) -> String {
     }
 
     if value == 0.0 {
-        return if value.is_sign_negative() { "-0".into() } else { "0".into() };
+        return if value.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
     }
 
     let formatted = format!("{value:.13e}");

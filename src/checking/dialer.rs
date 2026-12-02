@@ -88,15 +88,17 @@ async fn dial(
 
     ProxyTunnel::establish(&mut stream, &proxy, host, port).await?;
 
-    secure(stream, peer_ip, tls)
-        .await
-        .map_err(|error| match tls {
-            Some(_) => ProbeError::new(format!("TLS handshake through the proxy failed: {error}")),
-            None => error,
-        })
+    secure(stream, peer_ip, tls).await.map_err(|error| match tls {
+        Some(_) => ProbeError::new(format!("TLS handshake through the proxy failed: {error}")),
+        None => error,
+    })
 }
 
-async fn secure(stream: BoxedStream, peer_ip: Option<IpAddr>, tls: Option<&TlsOptions>) -> Result<DialedStream, ProbeError> {
+async fn secure(
+    stream: BoxedStream,
+    peer_ip: Option<IpAddr>,
+    tls: Option<&TlsOptions>,
+) -> Result<DialedStream, ProbeError> {
     let Some(options) = tls else {
         return Ok(DialedStream {
             stream,
@@ -135,7 +137,9 @@ pub async fn resolve(host: &str, port: u16, family: IpFamily) -> Result<Vec<Sock
         .await
         .map_err(|error| ProbeError::new(format!("Could not resolve host {host}: {}", io_message(&error))))?;
 
-    let addresses: Vec<SocketAddr> = addresses.filter(|address| family_allows(family, address.ip())).collect();
+    let addresses: Vec<SocketAddr> = addresses
+        .filter(|address| family_allows(family, address.ip()))
+        .collect();
 
     if addresses.is_empty() {
         return Err(ProbeError::new(format!(

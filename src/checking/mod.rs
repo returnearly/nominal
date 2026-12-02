@@ -41,8 +41,8 @@ pub use proxy_url::{ProxyConfig, ProxyUrl};
 pub use redis::RespRedisTransport;
 pub use redis_protocol::{RedisProtocol, RespValue};
 pub use socket::{
-    DialerCertificateReader, StreamTcpTransport, StreamTlsTransport, TcpTransport, TlsCertificateReader,
-    TlsTransport, TokioUdpTransport, UdpTransport,
+    DialerCertificateReader, StreamTcpTransport, StreamTlsTransport, TcpTransport, TlsCertificateReader, TlsTransport,
+    TokioUdpTransport, UdpTransport,
 };
 pub use socket_address::SocketAddress;
 pub use tls::{TlsOptions, certificate_expiry};

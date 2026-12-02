@@ -13,7 +13,8 @@ use crate::enums::IpFamily;
 
 const FALLBACK_PORTS: [u16; 2] = [443, 80];
 
-static ROUND_TRIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)time[=<]\s*([\d.]+)\s*ms").expect("valid regex"));
+static ROUND_TRIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)time[=<]\s*([\d.]+)\s*ms").expect("valid regex"));
 static PARENTHESIZED_IP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\((\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]+)\)").expect("valid regex"));
 static FROM_IP: LazyLock<Regex> =

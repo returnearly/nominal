@@ -88,8 +88,14 @@ fn reverses_ipv6_ptr_query_names_by_nibble() {
 
 #[test]
 fn leaves_non_ip_ptr_names_and_other_types_alone() {
-    assert_eq!(DnsMessage::query_name("host.example.", DnsQueryType::Ptr).unwrap(), "host.example");
-    assert_eq!(DnsMessage::query_name(" example.com. ", DnsQueryType::Mx).unwrap(), "example.com");
+    assert_eq!(
+        DnsMessage::query_name("host.example.", DnsQueryType::Ptr).unwrap(),
+        "host.example"
+    );
+    assert_eq!(
+        DnsMessage::query_name(" example.com. ", DnsQueryType::Mx).unwrap(),
+        "example.com"
+    );
     assert!(DnsMessage::query_name("  ", DnsQueryType::A).is_err());
 }
 

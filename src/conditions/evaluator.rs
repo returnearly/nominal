@@ -139,7 +139,10 @@ fn split(expression: &str) -> Result<(&str, &'static str, &str), ConditionError>
             _ => {}
         }
 
-        if let Some(operator) = OPERATORS.iter().find(|operator| bytes[i..].starts_with(operator.as_bytes())) {
+        if let Some(operator) = OPERATORS
+            .iter()
+            .find(|operator| bytes[i..].starts_with(operator.as_bytes()))
+        {
             return Ok((
                 php::trim(&expression[..i]),
                 operator,
@@ -148,7 +151,9 @@ fn split(expression: &str) -> Result<(&str, &'static str, &str), ConditionError>
         }
     }
 
-    Err(ConditionError::Invalid(format!("Missing comparator in [{expression}].")))
+    Err(ConditionError::Invalid(format!(
+        "Missing comparator in [{expression}]."
+    )))
 }
 
 fn evaluate_side(side: &str, context: &CheckContext) -> Result<Operand, ConditionError> {

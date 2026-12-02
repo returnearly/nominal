@@ -42,7 +42,9 @@ impl DnsMessage {
         let question_count = read_u16(packet, 4);
         let answer_count = read_u16(packet, 6);
         let code = usize::from(flags & 0x000F);
-        let rcode = RCODES.get(code).map_or_else(|| code.to_string(), |rcode| rcode.to_string());
+        let rcode = RCODES
+            .get(code)
+            .map_or_else(|| code.to_string(), |rcode| rcode.to_string());
         let mut offset = 12;
 
         for _ in 0..question_count {
@@ -169,10 +171,19 @@ fn read_name(packet: &[u8], offset: &mut usize, depth: u8) -> Result<String, Pro
     Ok(labels.join("."))
 }
 
-fn decode_rdata(packet: &[u8], rdata: &[u8], record_type: u16, rdata_offset: usize) -> Result<Option<String>, ProbeError> {
+fn decode_rdata(
+    packet: &[u8],
+    rdata: &[u8],
+    record_type: u16,
+    rdata_offset: usize,
+) -> Result<Option<String>, ProbeError> {
     Ok(match record_type {
-        1 => <[u8; 4]>::try_from(rdata).ok().map(|octets| Ipv4Addr::from(octets).to_string()),
-        28 => <[u8; 16]>::try_from(rdata).ok().map(|octets| Ipv6Addr::from(octets).to_string()),
+        1 => <[u8; 4]>::try_from(rdata)
+            .ok()
+            .map(|octets| Ipv4Addr::from(octets).to_string()),
+        28 => <[u8; 16]>::try_from(rdata)
+            .ok()
+            .map(|octets| Ipv6Addr::from(octets).to_string()),
         2 | 5 | 12 => {
             let mut cursor = rdata_offset;
 

@@ -1,16 +1,15 @@
 use std::sync::Arc;
 
-
 use super::{
     CheckDatabase, CheckDns, CheckHeartbeat, CheckHttp, CheckPing, CheckTcp, CheckTls, CheckUdp, CheckWebSocket,
     EvaluateCheckConditions, LookupDomainExpiration,
 };
 use crate::checking::{
     DatabaseTransport, DialerCertificateReader, DnsTransport, DomainExpirationReader, IcmpThenTcpPingTransport,
-    PingTransport, ProbeResult, ProxyConfig, RdapThenWhoisDomainExpirationReader, RespRedisTransport, SqlxMysqlTransport,
-    SqlxPostgresTransport, StreamDialer, StreamTcpTransport, StreamTlsTransport, StreamWebSocketTransport, TcpTransport,
-    TlsCertificateReader, TlsTransport, TokioStreamDialer, TokioUdpTransport, UdpDnsTransport, UdpTransport,
-    WebSocketTransport,
+    PingTransport, ProbeResult, ProxyConfig, RdapThenWhoisDomainExpirationReader, RespRedisTransport,
+    SqlxMysqlTransport, SqlxPostgresTransport, StreamDialer, StreamTcpTransport, StreamTlsTransport,
+    StreamWebSocketTransport, TcpTransport, TlsCertificateReader, TlsTransport, TokioStreamDialer, TokioUdpTransport,
+    UdpDnsTransport, UdpTransport, WebSocketTransport,
 };
 use crate::enums::MonitorType;
 use crate::models::Monitor;
@@ -100,7 +99,10 @@ impl CheckMonitor {
 
         let mut conditions: Vec<_> = monitor.conditions.iter().collect();
         conditions.sort_by_key(|condition| condition.sort);
-        let expressions: Vec<String> = conditions.iter().map(|condition| condition.expression.clone()).collect();
+        let expressions: Vec<String> = conditions
+            .iter()
+            .map(|condition| condition.expression.clone())
+            .collect();
 
         Ok(self.probe(monitor, &expressions).await)
     }

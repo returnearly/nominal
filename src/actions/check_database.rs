@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::EvaluateCheckConditions;
-use crate::checking::{DatabaseTransport, DatabaseUrl, ProbeResult, ProbeError, SocketOutcome};
+use crate::checking::{DatabaseTransport, DatabaseUrl, ProbeError, ProbeResult, SocketOutcome};
 use crate::conditions::{CheckContext, php};
 use crate::enums::MonitorType;
 use crate::models::Monitor;

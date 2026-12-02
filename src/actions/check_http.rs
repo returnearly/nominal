@@ -33,7 +33,11 @@ struct HttpResponse {
 }
 
 impl CheckHttp {
-    pub fn new(conditions: EvaluateCheckConditions, certificates: Arc<dyn TlsCertificateReader>, proxy: ProxyConfig) -> Self {
+    pub fn new(
+        conditions: EvaluateCheckConditions,
+        certificates: Arc<dyn TlsCertificateReader>,
+        proxy: ProxyConfig,
+    ) -> Self {
         Self {
             conditions,
             certificates,
@@ -181,7 +185,12 @@ impl CheckHttp {
         let port = parts.port.map_or(Some(443), |port| u16::try_from(port).ok())?;
 
         self.certificates
-            .expires_at(unbracket(&host), port, super::timeout(monitor), monitor.outbound_proxy_url())
+            .expires_at(
+                unbracket(&host),
+                port,
+                super::timeout(monitor),
+                monitor.outbound_proxy_url(),
+            )
             .await
     }
 }
@@ -189,7 +198,11 @@ impl CheckHttp {
 fn request_headers(monitor: &Monitor) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = monitor.outbound_request_headers().into_iter().collect();
 
-    if monitor.monitor_type.wraps_graphql_body() && !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("Content-Type")) {
+    if monitor.monitor_type.wraps_graphql_body()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+    {
         headers.push(("Content-Type".to_string(), "application/json".to_string()));
     }
 
@@ -215,7 +228,8 @@ fn effective_url(monitor: &Monitor, final_url: &Url) -> String {
 }
 
 fn absolute_url(location: &str, base: &Url) -> String {
-    base.join(location).map_or_else(|_| location.to_string(), |url| url.to_string())
+    base.join(location)
+        .map_or_else(|_| location.to_string(), |url| url.to_string())
 }
 
 /// Flatten reqwest's error chain into one line, since its top-level message rarely says what went wrong.

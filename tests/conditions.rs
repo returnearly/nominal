@@ -43,17 +43,29 @@ fn with_body(body: Value) -> CheckContext {
 fn evaluates_gatus_style_status_conditions() {
     assert!(evaluate("[STATUS] == 200", &http_context()));
     assert!(evaluate("[STATUS] < 300", &http_context_with(|c| c.status = Some(201))));
-    assert!(evaluate("[STATUS] <= 299", &http_context_with(|c| c.status = Some(299))));
+    assert!(evaluate(
+        "[STATUS] <= 299",
+        &http_context_with(|c| c.status = Some(299))
+    ));
     assert!(evaluate("[STATUS] > 400", &http_context_with(|c| c.status = Some(403))));
-    assert!(evaluate("[STATUS] == any(200, 429)", &http_context_with(|c| c.status = Some(429))));
-    assert!(!evaluate("[STATUS] == 200", &http_context_with(|c| c.status = Some(500))));
+    assert!(evaluate(
+        "[STATUS] == any(200, 429)",
+        &http_context_with(|c| c.status = Some(429))
+    ));
+    assert!(!evaluate(
+        "[STATUS] == 200",
+        &http_context_with(|c| c.status = Some(500))
+    ));
 }
 
 #[test]
 fn evaluates_connected_response_time_and_ip() {
     assert!(evaluate("[CONNECTED] == true", &http_context()));
     assert!(evaluate("[RESPONSE_TIME] < 500", &http_context()));
-    assert!(!evaluate("[RESPONSE_TIME] < 500", &http_context_with(|c| c.response_time_ms = Some(501))));
+    assert!(!evaluate(
+        "[RESPONSE_TIME] < 500",
+        &http_context_with(|c| c.response_time_ms = Some(501))
+    ));
     assert!(evaluate("[IP] == 93.184.216.34", &http_context()));
     assert!(evaluate("[IP] == pat(93.184.*)", &http_context()));
 }
@@ -141,7 +153,10 @@ fn evaluates_dns_response_codes_and_answer_bodies() {
 
 #[test]
 fn treats_inverted_http_success_as_a_normal_condition() {
-    assert!(evaluate("[STATUS] == 403", &http_context_with(|c| c.status = Some(403))));
+    assert!(evaluate(
+        "[STATUS] == 403",
+        &http_context_with(|c| c.status = Some(403))
+    ));
     assert!(!evaluate("[STATUS] == 403", &http_context()));
 }
 

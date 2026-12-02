@@ -8,7 +8,9 @@ pub struct PatternValue {
 
 impl PatternValue {
     pub fn new(pattern: impl Into<String>) -> Self {
-        Self { pattern: pattern.into() }
+        Self {
+            pattern: pattern.into(),
+        }
     }
 
     pub fn matches(&self, value: &str) -> bool {

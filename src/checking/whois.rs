@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::{ProbeError, cache};
 use super::dialer::connect_tcp;
+use super::{ProbeError, cache};
 use crate::enums::IpFamily;
 
 const IANA_SERVER: &str = "whois.iana.org";
@@ -77,7 +77,9 @@ impl WhoisTransport for TcpWhoisTransport {
         let _ = tokio::time::timeout(timeout, stream.read_to_end(&mut output)).await;
 
         if output.is_empty() {
-            return Err(ProbeError::new(format!("WHOIS query to {address} returned an empty response.")));
+            return Err(ProbeError::new(format!(
+                "WHOIS query to {address} returned an empty response."
+            )));
         }
 
         Ok(String::from_utf8_lossy(&output).into_owned())
@@ -303,10 +305,10 @@ pub(crate) fn parse_free_form(value: &str) -> Option<DateTime<FixedOffset>> {
 }
 
 async fn referral(tld: &str) -> Option<String> {
-    if let Some(cached) = cache::get::<String>(&referral_key(tld)).await {
-        if !cached.is_empty() {
-            return Some(cached);
-        }
+    if let Some(cached) = cache::get::<String>(&referral_key(tld)).await
+        && !cached.is_empty()
+    {
+        return Some(cached);
     }
 
     SEEDED_REFERRALS

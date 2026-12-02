@@ -25,7 +25,13 @@ impl CheckDns {
             DnsOutcome::failed(None, "DNS query name is required.", None)
         } else {
             self.transport
-                .query(&monitor.target, name, query_type, super::timeout(monitor), monitor.ip_family)
+                .query(
+                    &monitor.target,
+                    name,
+                    query_type,
+                    super::timeout(monitor),
+                    monitor.ip_family,
+                )
                 .await
         };
 
@@ -40,7 +46,11 @@ impl CheckDns {
             ..CheckContext::default()
         };
 
-        let error = if outcome.connected { None } else { outcome.message.clone() };
+        let error = if outcome.connected {
+            None
+        } else {
+            outcome.message.clone()
+        };
         let evaluation = self.conditions.handle(monitor, expressions, context, error).await;
 
         ProbeResult {

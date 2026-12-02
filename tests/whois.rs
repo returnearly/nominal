@@ -21,7 +21,10 @@ impl FakeWhois {
 #[async_trait]
 impl WhoisTransport for FakeWhois {
     async fn query(&self, server: &str, query: &str, _timeout: Duration) -> Result<String, ProbeError> {
-        self.queries.lock().unwrap().push((server.to_string(), query.to_string()));
+        self.queries
+            .lock()
+            .unwrap()
+            .push((server.to_string(), query.to_string()));
 
         Ok(self.response.clone())
     }
@@ -36,8 +39,16 @@ fn parse(hostname: &str, text: &str) -> Option<String> {
 #[test]
 fn parses_common_whois_expiration_dates() {
     let cases = [
-        ("example.com", "Domain Name: EXAMPLE.COM\nRegistry Expiry Date: 2028-08-13T04:00:00Z\n", "2028-08-13"),
-        ("example.org", "Registrar Registration Expiration Date: 2027-01-15T00:00:00Z\n", "2027-01-15"),
+        (
+            "example.com",
+            "Domain Name: EXAMPLE.COM\nRegistry Expiry Date: 2028-08-13T04:00:00Z\n",
+            "2028-08-13",
+        ),
+        (
+            "example.org",
+            "Registrar Registration Expiration Date: 2027-01-15T00:00:00Z\n",
+            "2027-01-15",
+        ),
         ("example.uk", "Expiry date: 23-Nov-2026\n", "2026-11-23"),
         ("example.ru", "paid-till: 2029-05-26T21:00:00Z\n", "2029-05-26"),
     ];
@@ -56,7 +67,10 @@ fn keeps_the_last_parseable_expiration_date() {
 
 #[test]
 fn returns_nothing_without_an_expiration_line() {
-    assert_eq!(parse("example.com", "Domain Name: EXAMPLE.COM\nRegistrar: Example\n"), None);
+    assert_eq!(
+        parse("example.com", "Domain Name: EXAMPLE.COM\nRegistrar: Example\n"),
+        None
+    );
 }
 
 #[tokio::test]
@@ -75,7 +89,10 @@ async fn queries_the_seeded_registry_server_for_known_tlds() {
 
     let expires = client.expiration_date("example.com", Duration::from_secs(1)).await;
 
-    assert_eq!(expires.map(|date| date.format("%Y-%m-%d").to_string()).as_deref(), Some("2030-03-04"));
+    assert_eq!(
+        expires.map(|date| date.format("%Y-%m-%d").to_string()).as_deref(),
+        Some("2030-03-04")
+    );
     assert_eq!(
         transport.queries.lock().unwrap().as_slice(),
         [("whois.verisign-grs.com".to_string(), "example.com".to_string())]

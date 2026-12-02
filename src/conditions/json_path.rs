@@ -51,9 +51,9 @@ impl JsonPath {
                         segments.push(std::mem::take(&mut buffer));
                     }
 
-                    let end = rest.find(']').ok_or_else(|| {
-                        ConditionError::Invalid(format!("Unclosed index in JSON path [{path}]."))
-                    })?;
+                    let end = rest
+                        .find(']')
+                        .ok_or_else(|| ConditionError::Invalid(format!("Unclosed index in JSON path [{path}].")))?;
 
                     segments.push(rest[1..end].to_string());
                     rest = &rest[end + 1..];

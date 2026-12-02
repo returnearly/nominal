@@ -10,7 +10,9 @@ use crate::models::Monitor;
 pub fn detect_domain_expiration_condition<S: AsRef<str>>(expressions: &[S]) -> bool {
     let placeholder = ConditionPlaceholder::DomainExpiration.as_str();
 
-    expressions.iter().any(|expression| expression.as_ref().contains(placeholder))
+    expressions
+        .iter()
+        .any(|expression| expression.as_ref().contains(placeholder))
 }
 
 /// Looks up the registration expiry of a monitor's domain, only when one of its conditions asks for it.

@@ -48,7 +48,11 @@ pub(crate) async fn socket_result(
     outcome: SocketOutcome,
     context: CheckContext,
 ) -> ProbeResult {
-    let error = if outcome.connected { None } else { outcome.message.clone() };
+    let error = if outcome.connected {
+        None
+    } else {
+        outcome.message.clone()
+    };
     let evaluation = conditions.handle(monitor, expressions, context, error).await;
 
     ProbeResult {
@@ -71,7 +75,10 @@ pub(crate) fn socket_context(outcome: &SocketOutcome) -> CheckContext {
         response_time_ms: outcome.latency_ms,
         ip: outcome.ip.clone(),
         connected: outcome.connected,
-        body: outcome.body.clone().map_or(serde_json::Value::Null, serde_json::Value::String),
+        body: outcome
+            .body
+            .clone()
+            .map_or(serde_json::Value::Null, serde_json::Value::String),
         raw_body: outcome.body.clone(),
         ..CheckContext::default()
     }

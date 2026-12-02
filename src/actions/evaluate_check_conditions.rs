@@ -36,7 +36,9 @@ impl EvaluateCheckConditions {
 
         let (outcomes, invalid) = match ConditionEvaluator::evaluate_all(expressions, &context) {
             Ok(outcomes) => (outcomes, None),
-            Err(ConditionError::Invalid(message) | ConditionError::UnresolvedPath(message)) => (Vec::new(), Some(message)),
+            Err(ConditionError::Invalid(message) | ConditionError::UnresolvedPath(message)) => {
+                (Vec::new(), Some(message))
+            }
         };
 
         let success = if invalid.is_some() {
@@ -56,12 +58,10 @@ impl EvaluateCheckConditions {
                 return Some(format!("Invalid condition: {invalid}"));
             }
 
-            Some(
-                outcomes
-                    .iter()
-                    .find(|outcome| !outcome.passed)
-                    .map_or_else(|| "Check failed.".to_string(), |outcome| format!("Condition failed: {}", outcome.expression)),
-            )
+            Some(outcomes.iter().find(|outcome| !outcome.passed).map_or_else(
+                || "Check failed.".to_string(),
+                |outcome| format!("Condition failed: {}", outcome.expression),
+            ))
         });
 
         Evaluation {
