@@ -36,6 +36,16 @@ impl NotificationChannel {
         }
     }
 
+    /// The first of `keys` that is set, as PHP's `??` would pick it, when it holds a non-empty string.
+    pub fn config_string(&self, keys: &[&str]) -> Option<String> {
+        let settings = self.settings();
+        let value = keys
+            .iter()
+            .find_map(|key| settings.get(*key).filter(|value| !value.is_null()))?;
+
+        value.as_str().filter(|value| !value.is_empty()).map(String::from)
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         match self.settings().remove(key)? {
             serde_json::Value::Null => None,
