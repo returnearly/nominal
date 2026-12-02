@@ -1,6 +1,8 @@
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::enums::MonitorStatus;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum IncidentStatus {
@@ -175,5 +177,49 @@ impl StatusPageHealth {
             Self::MajorOutage => "danger",
             Self::Maintenance => "purple",
         }
+    }
+
+    /// The page's health from its enabled monitors' effective statuses and its incidents' active
+    /// and maintenance flags with their impacts.
+    pub fn from_statuses(monitors: &[MonitorStatus], incidents: &[(bool, bool, IncidentImpact)]) -> Self {
+        let down = monitors.iter().filter(|status| **status == MonitorStatus::Down).count();
+        let windows = monitors.iter().any(|status| *status == MonitorStatus::Maintenance);
+
+        if !monitors.is_empty() && down == monitors.len() {
+            return Self::MajorOutage;
+        }
+
+        if down > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let share = down as f64 / monitors.len().max(1) as f64;
+
+            return if share >= 0.5 {
+                Self::MajorOutage
+            } else {
+                Self::PartialOutage
+            };
+        }
+
+        let worst = incidents
+            .iter()
+            .filter(|(active, _, _)| *active)
+            .map(|(_, _, impact)| *impact)
+            .min_by_key(|impact| impact.severity_rank());
+
+        match worst {
+            Some(IncidentImpact::Critical | IncidentImpact::Major) => return Self::MajorOutage,
+            Some(IncidentImpact::Minor) => return Self::Degraded,
+            _ => {}
+        }
+
+        if windows || incidents.iter().any(|(_, maintenance, _)| *maintenance) {
+            return Self::Maintenance;
+        }
+
+        if worst.is_some() {
+            return Self::Degraded;
+        }
+
+        Self::Operational
     }
 }

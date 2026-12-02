@@ -8,6 +8,7 @@ mod check_tcp;
 mod check_tls;
 mod check_udp;
 mod check_websocket;
+mod compute_monitor_uptime;
 mod compute_uptime_report;
 mod create_api_token;
 mod dispatch_checks;
@@ -43,6 +44,7 @@ pub use check_tcp::CheckTcp;
 pub use check_tls::CheckTls;
 pub use check_udp::CheckUdp;
 pub use check_websocket::CheckWebSocket;
+pub use compute_monitor_uptime::{MonitorUptime, compute_monitor_uptime, compute_one_monitor_uptime};
 pub use compute_uptime_report::compute_uptime_report;
 pub use create_api_token::create_api_token;
 pub use dispatch_checks::{dispatch_due_checks, dispatch_monitor_check};
@@ -60,8 +62,8 @@ pub use receive_heartbeat::receive_heartbeat;
 pub use record_check_result::record_check_result;
 pub use rollup_check_aggregates::rollup_check_aggregates;
 pub use save_monitor::{
-    MonitorInput, default_condition_expressions, heartbeat_slug_validation_message, is_kebab_slug, normalize_heartbeat_slug,
-    normalize_tags, save_monitor,
+    MonitorInput, default_condition_expressions, heartbeat_slug_validation_message, is_kebab_slug,
+    normalize_heartbeat_slug, normalize_tags, save_monitor,
 };
 pub use save_notification_channel::{
     MAX_MINIMUM_OPEN_SECONDS, NotificationChannelInput, save_notification_channel, sync_monitor_channels,

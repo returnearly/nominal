@@ -4,7 +4,7 @@ use laravel::model::{BelongsToMany, HasMany, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use crate::enums::StatusPageTheme;
+use crate::enums::{StatusPageHealth, StatusPageTheme};
 use crate::models::{Incident, Monitor, StatusPageMonitor};
 
 #[model]
@@ -78,5 +78,54 @@ impl StatusPage {
         let host = host.split(':').next().unwrap_or_default().trim_matches('.');
 
         (!host.is_empty()).then(|| host.to_string())
+    }
+
+    pub fn path_url(&self) -> String {
+        laravel::url::to(&self.path())
+    }
+
+    /// The custom domain with `APP_URL`'s scheme, or the path URL on the app's own host.
+    pub fn public_url(&self) -> String {
+        let Some(domain) = self.custom_domain.as_deref().filter(|domain| !domain.trim().is_empty()) else {
+            return self.path_url();
+        };
+
+        let scheme = url::Url::parse(&laravel::url::to("/"))
+            .map(|url| url.scheme().to_string())
+            .unwrap_or_else(|_| "https".into());
+
+        format!("{scheme}://{domain}")
+    }
+
+    /// Whether `host` is the app's own host from `APP_URL`, which never serves a custom domain page.
+    pub fn host_matches_app(host: &str) -> bool {
+        let Some(app_host) = url::Url::parse(&laravel::url::to("/"))
+            .ok()
+            .and_then(|url| url.host_str().map(String::from))
+        else {
+            return false;
+        };
+
+        Self::normalize_domain(Some(host)).unwrap_or_default()
+            == Self::normalize_domain(Some(&app_host)).unwrap_or_default()
+    }
+
+    pub async fn health(&self) -> laravel::Result<StatusPageHealth> {
+        let monitors = self.monitors().query().get().await?;
+        let mut statuses = Vec::new();
+
+        for monitor in monitors.iter().filter(|monitor| monitor.enabled) {
+            statuses.push(monitor.effective_status().await?);
+        }
+
+        let incidents: Vec<_> = self
+            .incidents()
+            .get()
+            .await?
+            .iter()
+            .map(|incident| (incident.is_active(), incident.is_maintenance(), incident.impact))
+            .collect();
+
+        Ok(StatusPageHealth::from_statuses(&statuses, &incidents))
     }
 }

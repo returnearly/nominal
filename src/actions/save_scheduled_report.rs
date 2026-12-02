@@ -98,10 +98,7 @@ pub async fn save_scheduled_report(
         Vec::new()
     };
 
-    let enabled = input
-        .enabled
-        .or(existing.map(|report| report.enabled))
-        .unwrap_or(true);
+    let enabled = input.enabled.or(existing.map(|report| report.enabled)).unwrap_or(true);
     let send_time = parse_send_time(
         input
             .send_time
@@ -110,7 +107,10 @@ pub async fn save_scheduled_report(
             .unwrap_or("08:00"),
     )?;
     let weekday = bounded(
-        input.weekday.or(existing.and_then(|report| report.weekday)).unwrap_or(1),
+        input
+            .weekday
+            .or(existing.and_then(|report| report.weekday))
+            .unwrap_or(1),
         1,
         7,
         "weekday",

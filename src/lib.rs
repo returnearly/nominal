@@ -6,6 +6,7 @@ pub mod config;
 mod console;
 pub mod enums;
 pub mod events;
+pub mod graphql;
 pub mod http;
 pub mod jobs;
 pub mod listeners;

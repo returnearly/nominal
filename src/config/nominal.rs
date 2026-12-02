@@ -75,7 +75,9 @@ impl CloudflareAccess {
 }
 
 fn interface_auth_from_env(env: &Env) -> Option<InterfaceAuth> {
-    Some(InterfaceAuth::from_config(env.get::<String>("INTERFACE_AUTH").as_deref()))
+    Some(InterfaceAuth::from_config(
+        env.get::<String>("INTERFACE_AUTH").as_deref(),
+    ))
 }
 
 fn cloudflare_enabled_from_env(env: &Env) -> Option<bool> {

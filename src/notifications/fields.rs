@@ -51,7 +51,12 @@ const fn optional(field: ChannelField) -> ChannelField {
     }
 }
 
-const fn webhook(key: &'static str, camel: &'static str, label: &'static str, alias: &'static [&'static str]) -> ChannelField {
+const fn webhook(
+    key: &'static str,
+    camel: &'static str,
+    label: &'static str,
+    alias: &'static [&'static str],
+) -> ChannelField {
     ChannelField {
         aliases: alias,
         max_length: 2048,
@@ -166,13 +171,16 @@ fn field_error(field: &ChannelField, value: Option<&str>) -> Option<String> {
     let attribute = field.label.to_lowercase();
 
     let Some(value) = value else {
-        return field
-            .required
-            .then(|| format!("The {attribute} field is required."));
+        return field.required.then(|| format!("The {attribute} field is required."));
     };
 
     let length = value.chars().count();
-    let too_long = || format!("The {attribute} field must not be greater than {} characters.", field.max_length);
+    let too_long = || {
+        format!(
+            "The {attribute} field must not be greater than {} characters.",
+            field.max_length
+        )
+    };
 
     match field.kind {
         FieldKind::Email => {
@@ -261,12 +269,18 @@ mod tests {
         let config = json!({"url": " https://hooks.slack.com/x ", "extra": "dropped"});
         let normalized = normalize_config(NotificationChannelType::Slack, config.as_object().unwrap());
 
-        assert_eq!(Value::Object(normalized), json!({"webhook_url": "https://hooks.slack.com/x"}));
+        assert_eq!(
+            Value::Object(normalized),
+            json!({"webhook_url": "https://hooks.slack.com/x"})
+        );
 
         let config = json!({"to": "ops@example.com", "port": 587});
         let normalized = normalize_config(NotificationChannelType::Mail, config.as_object().unwrap());
 
-        assert_eq!(Value::Object(normalized), json!({"to": "ops@example.com", "port": "587"}));
+        assert_eq!(
+            Value::Object(normalized),
+            json!({"to": "ops@example.com", "port": "587"})
+        );
     }
 
     #[test]
@@ -278,7 +292,10 @@ mod tests {
             errors,
             vec![
                 ("config.to".into(), "The recipient email field is required.".into()),
-                ("config.port".into(), "The port field must not be greater than 65535.".into()),
+                (
+                    "config.port".into(),
+                    "The port field must not be greater than 65535.".into()
+                ),
                 ("config.encryption".into(), "The selected encryption is invalid.".into()),
             ]
         );

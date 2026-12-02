@@ -45,7 +45,9 @@ pub async fn save_notification_channel(
     if !errors.is_empty() {
         return Err(errors
             .into_iter()
-            .fold(InvalidInput::new(), |invalid, (field, message)| invalid.with(field, message))
+            .fold(InvalidInput::new(), |invalid, (field, message)| {
+                invalid.with(field, message)
+            })
             .into());
     }
 
@@ -126,10 +128,7 @@ pub async fn sync_monitor_channels(monitor: &Monitor, channel_ids: &[Uuid]) -> l
             .await?;
     }
 
-    let removed: Vec<Uuid> = existing
-        .into_iter()
-        .filter(|id| !channel_ids.contains(id))
-        .collect();
+    let removed: Vec<Uuid> = existing.into_iter().filter(|id| !channel_ids.contains(id)).collect();
 
     if !removed.is_empty() {
         monitor.notification_channels().detach(removed).await?;
@@ -165,7 +164,10 @@ fn raw_config(
     if !input.typed.is_empty() {
         if let Some((field, _)) = input.typed.iter().find(|(field, _)| *field != expected) {
             return Err(InvalidInput::new()
-                .with(*field, format!("The {field} input cannot be used when type is {type_name}."))
+                .with(
+                    *field,
+                    format!("The {field} input cannot be used when type is {type_name}."),
+                )
                 .into());
         }
 
@@ -181,7 +183,10 @@ fn raw_config(
     }
 
     Err(InvalidInput::new()
-        .with(expected, format!("The {expected} input is required when type is {type_name}."))
+        .with(
+            expected,
+            format!("The {expected} input is required when type is {type_name}."),
+        )
         .into())
 }
 
@@ -202,10 +207,7 @@ fn browser_config(
         return current.to_settings();
     }
 
-    let subject = config
-        .get("vapid_subject")
-        .and_then(Value::as_str)
-        .map(String::from);
+    let subject = config.get("vapid_subject").and_then(Value::as_str).map(String::from);
 
     WebPushVapid::generate(subject).to_settings()
 }

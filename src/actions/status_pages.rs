@@ -63,10 +63,7 @@ pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) 
         .theme
         .or(existing.map(|page| page.theme))
         .unwrap_or(StatusPageTheme::Dark);
-    let published = input
-        .published
-        .or(existing.map(|page| page.published))
-        .unwrap_or(false);
+    let published = input.published.or(existing.map(|page| page.published)).unwrap_or(false);
     let show_targets = input
         .show_targets
         .or(existing.map(|page| page.show_targets))
@@ -122,7 +119,12 @@ pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) 
 
     match password {
         Some(Some(password)) => update!(page { password }).await?,
-        Some(None) => update!(page { password: None::<PasswordHash> }).await?,
+        Some(None) => {
+            update!(page {
+                password: None::<PasswordHash>
+            })
+            .await?
+        }
         None => {}
     }
 
@@ -226,7 +228,12 @@ pub async fn save_incident(input: IncidentInput, incident: Option<Incident>) -> 
             })
             .await?;
 
-            if let Some(message) = input.message.as_deref().map(str::trim).filter(|message| !message.is_empty()) {
+            if let Some(message) = input
+                .message
+                .as_deref()
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+            {
                 create!(IncidentUpdate {
                     incident_id: incident.id,
                     status,
@@ -271,7 +278,10 @@ pub struct IncidentUpdateInput {
 }
 
 /// Posts an update and moves the incident to its status, resolving or reopening it.
-pub async fn add_incident_update(incident: &mut Incident, input: IncidentUpdateInput) -> laravel::Result<IncidentUpdate> {
+pub async fn add_incident_update(
+    incident: &mut Incident,
+    input: IncidentUpdateInput,
+) -> laravel::Result<IncidentUpdate> {
     let status = input.status.unwrap_or(incident.status);
     let now = laravel::now().timestamp();
 

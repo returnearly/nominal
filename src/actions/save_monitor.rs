@@ -94,7 +94,9 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
     };
     let probes = monitor_type.uses_outbound_probe();
     let timeout_seconds = if probes {
-        input.timeout_seconds.or(existing.map(|monitor| monitor.timeout_seconds))
+        input
+            .timeout_seconds
+            .or(existing.map(|monitor| monitor.timeout_seconds))
     } else {
         existing.map(|monitor| monitor.timeout_seconds)
     }
@@ -419,9 +421,12 @@ pub async fn heartbeat_slug_validation_message(
 /// `^[a-z0-9]+(?:-[a-z0-9]+)*$`
 pub fn is_kebab_slug(slug: &str) -> bool {
     !slug.is_empty()
-        && slug
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
+        && slug.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
 }
 
 /// PHP encoded an empty header list as `[]`, which the monitor still reads back as no headers.
@@ -445,7 +450,13 @@ mod tests {
 
     #[test]
     fn normalizes_tags_like_php() {
-        let tags = vec![" api ".to_string(), "API".into(), String::new(), "x".repeat(65), "web".into()];
+        let tags = vec![
+            " api ".to_string(),
+            "API".into(),
+            String::new(),
+            "x".repeat(65),
+            "web".into(),
+        ];
 
         assert_eq!(normalize_tags(&tags), vec!["api", "web"]);
     }

@@ -7,7 +7,7 @@ use laravel::str::Uuid;
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::checking::DatabaseUrl;
-use crate::enums::{DnsQueryType, HttpMethod, IpFamily, MonitorStatus, MonitorType};
+use crate::enums::{DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType};
 use crate::models::{
     CheckAggregate, CheckResult, Incident, MaintenanceWindow, MonitorCondition, MonitorNotificationChannel,
     NotificationChannel, Probe, ScheduledReport, StatusPage, StatusPageMonitor,
@@ -179,6 +179,68 @@ impl Monitor {
             .filter(|slug| self.heartbeat_slug_enabled && !slug.is_empty());
 
         slug.or(self.heartbeat_token.as_deref())
+    }
+
+    /// The heartbeat monitor a ping's URL key names: its token, or its enabled custom slug.
+    pub async fn find_heartbeat(key: &str) -> laravel::Result<Option<Self>> {
+        let heartbeats = || Monitor::not_deleted() & Monitor::monitor_type.eq(MonitorType::Heartbeat);
+
+        if let Some(monitor) = Monitor::first_where(heartbeats() & Monitor::heartbeat_token.eq(key)).await? {
+            return Ok(Some(monitor));
+        }
+
+        let slug = key.trim().to_lowercase();
+
+        if slug.is_empty() {
+            return Ok(None);
+        }
+
+        Monitor::first_where(heartbeats() & Monitor::heartbeat_slug_enabled.eq(true) & Monitor::heartbeat_slug.eq(slug))
+            .await
+    }
+
+    /// The absolute URL a heartbeat client pings, with an optional `start`, `finish`, or `error`.
+    pub fn heartbeat_url(&self, signal: Option<HeartbeatSignal>) -> Option<String> {
+        if self.monitor_type != MonitorType::Heartbeat {
+            return None;
+        }
+
+        let key = self.heartbeat_key().filter(|key| !key.is_empty())?;
+        let url = laravel::url::to(&format!("/api/heartbeat/{key}"));
+
+        Some(match signal {
+            Some(signal) => format!("{url}/{}", signal.as_str()),
+            None => url,
+        })
+    }
+
+    /// `/embed/badges/{id}/status.svg|json`, or `/embed/badges/{id}/{kind}/{period}[/badge.svg]`.
+    pub fn badge_url(&self, kind: &str, json: bool, period: Option<&str>) -> String {
+        let mut path = format!("/embed/badges/{}/{kind}", self.id);
+
+        if kind == "status" {
+            return laravel::url::to(&format!("{path}.{}", if json { "json" } else { "svg" }));
+        }
+
+        if let Some(period) = period {
+            path = format!("{path}/{period}");
+        }
+
+        if json {
+            laravel::url::to(&path)
+        } else {
+            laravel::url::to(&format!("{path}/badge.svg"))
+        }
+    }
+
+    pub fn badge_markdown(&self) -> String {
+        format!(
+            "![{name} status]({}) ![{name} uptime]({}) ![{name} latency]({})",
+            self.badge_url("status", false, None),
+            self.badge_url("uptime", false, Some("24h")),
+            self.badge_url("latency", false, Some("24h")),
+            name = self.name,
+        )
     }
 
     pub fn next_check_after(&self, from: Timestamp) -> Timestamp {
