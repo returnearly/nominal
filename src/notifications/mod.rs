@@ -1,4 +1,5 @@
 mod channels;
+mod fields;
 mod monitor_alert;
 mod pager_duty;
 mod web_push;
@@ -7,6 +8,9 @@ use laravel::notification::Receives;
 use laravel::str::Uuid;
 
 pub use channels::{ChannelMail, MailContent, MailRoute, PagerDuty, WebPush, WebPushPayload, Webhook};
+pub use fields::{
+    ChannelField, FieldKind, channel_fields, config_errors, is_email, normalize_config, typed_input_field,
+};
 pub use monitor_alert::MonitorAlert;
 pub use pager_duty::{PAGER_DUTY_ENDPOINT, PagerDutyEvent};
 pub use web_push::{WebPushVapid, default_subject, send_web_push};

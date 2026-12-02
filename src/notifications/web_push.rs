@@ -30,6 +30,38 @@ impl WebPushVapid {
             subject: string("vapid_subject").unwrap_or_else(default_subject),
         })
     }
+
+    /// A fresh P-256 key pair, encoded as URL-safe base64 like PHP's `VAPID::createVapidKeys`.
+    pub fn generate(subject: Option<String>) -> Self {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use rand::RngCore as _;
+
+        let secret = loop {
+            let mut bytes = [0_u8; 32];
+            rand::rng().fill_bytes(&mut bytes);
+
+            if let Ok(secret) = p256::SecretKey::from_slice(&bytes) {
+                break secret;
+            }
+        };
+        let public = p256::elliptic_curve::sec1::ToEncodedPoint::to_encoded_point(&secret.public_key(), false);
+
+        Self {
+            public_key: URL_SAFE_NO_PAD.encode(public.as_bytes()),
+            private_key: URL_SAFE_NO_PAD.encode(secret.to_bytes()),
+            subject: subject.unwrap_or_else(default_subject),
+        }
+    }
+
+    pub fn to_settings(&self) -> Map<String, Value> {
+        let mut settings = Map::new();
+        settings.insert("vapid_public_key".into(), self.public_key.clone().into());
+        settings.insert("vapid_private_key".into(), self.private_key.clone().into());
+        settings.insert("vapid_subject".into(), self.subject.clone().into());
+
+        settings
+    }
 }
 
 /// `mailto:noreply@` the host of `APP_URL`, which push services contact about abuse.

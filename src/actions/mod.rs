@@ -21,7 +21,11 @@ mod prune_check_results;
 mod receive_heartbeat;
 mod record_check_result;
 mod rollup_check_aggregates;
+mod save_monitor;
+mod save_notification_channel;
+mod save_scheduled_report;
 mod scheduled_reports;
+mod status_pages;
 
 use std::time::Duration;
 
@@ -55,10 +59,29 @@ pub use prune_check_results::prune_check_results;
 pub use receive_heartbeat::receive_heartbeat;
 pub use record_check_result::record_check_result;
 pub use rollup_check_aggregates::rollup_check_aggregates;
+pub use save_monitor::{
+    MonitorInput, default_condition_expressions, heartbeat_slug_validation_message, is_kebab_slug, normalize_heartbeat_slug,
+    normalize_tags, save_monitor,
+};
+pub use save_notification_channel::{
+    MAX_MINIMUM_OPEN_SECONDS, NotificationChannelInput, save_notification_channel, sync_monitor_channels,
+};
+pub use save_scheduled_report::{
+    ScheduledReportInput, contains_invalid_recipient, normalize_recipients, save_scheduled_report,
+};
 pub use scheduled_reports::{
     next_scheduled_report_run, resolve_scheduled_report_monitors, resolve_scheduled_report_period,
     send_due_scheduled_reports, send_scheduled_report,
 };
+pub use status_pages::{
+    IncidentInput, IncidentUpdateInput, StatusPageInput, StatusPageListingInput, add_incident_update, save_incident,
+    save_status_page,
+};
+
+/// The `404` Laravel's `findOrFail` raised, which GraphQL clients still match on.
+pub fn model_not_found(model: &str, id: impl std::fmt::Display) -> laravel::Error {
+    laravel::abort_with(404, format!("No query results for model [App\\Models\\{model}] {id}"))
+}
 
 /// The monitor's timeout; PHP stream timeouts of zero still wait briefly, so never go below a second.
 pub(crate) fn timeout(monitor: &Monitor) -> Duration {

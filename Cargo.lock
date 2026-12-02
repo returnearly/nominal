@@ -4057,6 +4057,7 @@ dependencies = [
  "lettre",
  "mimalloc",
  "once_cell",
+ "p256",
  "parking_lot",
  "rand 0.9.5",
  "regex",
