@@ -197,8 +197,7 @@ impl Monitor {
             return self.target.clone();
         }
 
-        DatabaseUrl::parse(&self.target, self.monitor_type)
-            .map_or_else(|_| self.target.clone(), |url| url.redacted())
+        DatabaseUrl::parse(&self.target, self.monitor_type).map_or_else(|_| self.target.clone(), |url| url.redacted())
     }
 
     pub async fn active_maintenance_window(&self) -> laravel::Result<Option<MaintenanceWindow>> {

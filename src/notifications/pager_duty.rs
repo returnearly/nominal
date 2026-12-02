@@ -132,7 +132,10 @@ mod tests {
             "postgres://db.internal:5432/app"
         );
         assert_eq!(PagerDutyEvent::affected_system("  "), "nominal");
-        assert_eq!(PagerDutyEvent::affected_system("https://example.com"), "https://example.com");
+        assert_eq!(
+            PagerDutyEvent::affected_system("https://example.com"),
+            "https://example.com"
+        );
     }
 
     #[test]

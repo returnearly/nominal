@@ -18,7 +18,10 @@ const DAY: i64 = 86_400;
 ///
 /// Whole days read their daily rollup. Today, and days without one, count raw results instead.
 /// An outage is a failure right after a success, counting the last result before the period.
-pub async fn compute_uptime_report(report: &ScheduledReport, at: Option<Timestamp>) -> laravel::Result<UptimeReportSummary> {
+pub async fn compute_uptime_report(
+    report: &ScheduledReport,
+    at: Option<Timestamp>,
+) -> laravel::Result<UptimeReportSummary> {
     let at = at.unwrap_or_else(|| laravel::now().timestamp());
     let window = resolve_scheduled_report_period(report, Some(at));
     let monitors = resolve_scheduled_report_monitors(report).await?;
@@ -48,12 +51,7 @@ pub async fn compute_uptime_report(report: &ScheduledReport, at: Option<Timestam
 
     for monitor in &monitors {
         let monitor_results = results.get(&monitor.id).map_or(&[][..], Vec::as_slice);
-        let (monitor_up, monitor_down) = counts(
-            aggregates.get(&monitor.id),
-            monitor_results,
-            &days,
-            today,
-        );
+        let (monitor_up, monitor_down) = counts(aggregates.get(&monitor.id), monitor_results, &days, today);
         let previous = previous_success(monitor.id, window.starts_at).await?;
         let monitor_outages = count_outages(monitor_results, previous);
 
@@ -101,7 +99,7 @@ fn days(starts_at: Timestamp, ends_at: Timestamp) -> Vec<Timestamp> {
 
     while cursor < ends_at {
         days.push(cursor);
-        cursor = cursor + SignedDuration::from_secs(DAY);
+        cursor += SignedDuration::from_secs(DAY);
     }
 
     days
@@ -144,11 +142,7 @@ async fn results(
 ) -> laravel::Result<HashMap<Uuid, Vec<ResultRow>>> {
     let rows = db::table("check_results")
         .select(["monitor_id", "checked_at", "success"])
-        .filter(
-            col("monitor_id").is_in(ids.to_vec())
-                & col("checked_at").ge(starts_at)
-                & col("checked_at").lt(ends_at),
-        )
+        .filter(col("monitor_id").is_in(ids.to_vec()) & col("checked_at").ge(starts_at) & col("checked_at").lt(ends_at))
         .order_by("checked_at")
         .order_by("id")
         .get::<(Uuid, Timestamp, bool)>()
@@ -245,7 +239,10 @@ fn note(monitors: &[Monitor], starts_at: Timestamp, at: Timestamp) -> Option<Str
         .filter(|cutoff| *cutoff > starts_at)
         .max()?;
 
-    Some(format!("Data starts {}; earlier checks were pruned.", date_label(cutoff)))
+    Some(format!(
+        "Data starts {}; earlier checks were pruned.",
+        date_label(cutoff)
+    ))
 }
 
 /// PHP's `strnatcasecmp`: case-insensitive, with runs of digits compared as numbers.

@@ -18,7 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             app.mail().extend("smtp", async |app, _mailer| {
                 let mailer = app.config().section::<SmtpMailer>();
 
-                Ok(SmtpTransport::new(SmtpSettings::from_mailer(&mailer)))
+                Ok(SmtpTransport::new(SmtpSettings::from_mailer(mailer)))
             });
         })
         .with_auth(|auth, _| {

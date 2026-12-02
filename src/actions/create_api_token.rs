@@ -39,7 +39,11 @@ fn crc32(bytes: &[u8]) -> u32 {
         crc ^= u32::from(byte);
 
         for _ in 0..8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
 
@@ -52,7 +56,10 @@ mod tests {
 
     #[test]
     fn crc32_matches_php_crc32b() {
-        assert_eq!(format!("{:08x}", crc32(b"The quick brown fox jumped over the lazy dog.")), "82a34642");
+        assert_eq!(
+            format!("{:08x}", crc32(b"The quick brown fox jumped over the lazy dog.")),
+            "82a34642"
+        );
         assert_eq!(format!("{:08x}", crc32(b"")), "00000000");
     }
 }

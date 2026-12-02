@@ -9,7 +9,9 @@ pub async fn prune_check_results() -> laravel::Result<u64> {
     let mut deleted = 0;
 
     for monitor in monitors {
-        let cutoff = laravel::now().minus(i64::from(monitor.retention_days).days()).timestamp();
+        let cutoff = laravel::now()
+            .minus(i64::from(monitor.retention_days).days())
+            .timestamp();
 
         deleted += monitor
             .check_results()

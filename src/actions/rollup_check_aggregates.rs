@@ -30,7 +30,10 @@ pub async fn rollup_check_aggregates(hour_start: Option<Timestamp>) -> laravel::
     let mut by_monitor: BTreeMap<Uuid, Vec<&CheckResult>> = BTreeMap::new();
 
     for result in &results {
-        by_probe.entry((result.monitor_id, result.probe_id)).or_default().push(result);
+        by_probe
+            .entry((result.monitor_id, result.probe_id))
+            .or_default()
+            .push(result);
         by_monitor.entry(result.monitor_id).or_default().push(result);
     }
 
@@ -70,8 +73,8 @@ async fn upsert_hour(
         .filter_map(|result| result.latency_ms)
         .map(f64::from)
         .collect();
-    let avg_latency = (!latencies.is_empty())
-        .then(|| round_to_i32(latencies.iter().sum::<f64>() / latencies.len() as f64));
+    let avg_latency =
+        (!latencies.is_empty()).then(|| round_to_i32(latencies.iter().sum::<f64>() / latencies.len() as f64));
 
     upsert(
         monitor_id,
@@ -113,7 +116,8 @@ async fn upsert_day(monitor_id: Uuid, probe_id: Option<Uuid>, hour_start: Timest
         .filter_map(|hour| {
             let samples = i64::from(hour.up_count) + i64::from(hour.down_count);
 
-            hour.avg_latency_ms.map(|latency| (i64::from(latency) * samples, samples))
+            hour.avg_latency_ms
+                .map(|latency| (i64::from(latency) * samples, samples))
         })
         .fold((0_i64, 0_i64), |(weighted, total), (latency, samples)| {
             (weighted + latency, total + samples)

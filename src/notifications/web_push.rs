@@ -36,7 +36,10 @@ impl WebPushVapid {
 pub fn default_subject() -> String {
     let app_url = laravel::url::to("/");
 
-    match url::Url::parse(&app_url).ok().and_then(|url| url.host_str().map(String::from)) {
+    match url::Url::parse(&app_url)
+        .ok()
+        .and_then(|url| url.host_str().map(String::from))
+    {
         Some(host) if !host.is_empty() => format!("mailto:noreply@{host}"),
         _ => "mailto:noreply@localhost".into(),
     }
@@ -107,6 +110,9 @@ async fn push(vapid: &WebPushVapid, subscription: &PushSubscription, payload: &[
     match response.status().as_u16() {
         404 | 410 => Ok(Delivery::Gone),
         _ if response.successful() => Ok(Delivery::Sent),
-        status => Err(laravel::Error::msg(format!("push service returned {status}: {}", response.text()))),
+        status => Err(laravel::Error::msg(format!(
+            "push service returned {status}: {}",
+            response.text()
+        ))),
     }
 }

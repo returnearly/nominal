@@ -155,7 +155,10 @@ pub async fn end_monitor_maintenance(monitor: &Monitor) -> laravel::Result<()> {
 
 pub async fn cancel_maintenance_window(mut window: MaintenanceWindow) -> laravel::Result<MaintenanceWindow> {
     if window.cancelled_at.is_none() {
-        update!(window { cancelled_at: laravel::now() }).await?;
+        update!(window {
+            cancelled_at: laravel::now()
+        })
+        .await?;
     }
 
     Ok(window)

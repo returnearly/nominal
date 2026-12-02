@@ -148,7 +148,7 @@ pub fn resolve_scheduled_report_period(report: &ScheduledReport, at: Option<Time
                     break;
                 }
 
-                ends_at = ends_at - seconds(DAY);
+                ends_at -= seconds(DAY);
             }
 
             ReportPeriod {

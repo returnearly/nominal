@@ -33,7 +33,8 @@ impl MaintenanceWindow {
 
     /// Windows that apply to every monitor, or that the given monitor is attached to.
     pub fn covers(monitor_id: Uuid) -> Condition {
-        MaintenanceWindow::applies_to_all.eq(true) | MaintenanceWindow::monitors.exists_where(Monitor::id.eq(monitor_id))
+        MaintenanceWindow::applies_to_all.eq(true)
+            | MaintenanceWindow::monitors.exists_where(Monitor::id.eq(monitor_id))
     }
 
     pub fn is_active_at(&self, at: Timestamp) -> bool {
