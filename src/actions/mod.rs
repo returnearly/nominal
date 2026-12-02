@@ -8,8 +8,10 @@ mod check_tcp;
 mod check_tls;
 mod check_udp;
 mod check_websocket;
+mod evaluate_alerting;
 mod evaluate_check_conditions;
 mod lookup_domain_expiration;
+mod record_check_result;
 
 use std::time::Duration;
 
@@ -27,8 +29,10 @@ pub use check_tcp::CheckTcp;
 pub use check_tls::CheckTls;
 pub use check_udp::CheckUdp;
 pub use check_websocket::CheckWebSocket;
+pub use evaluate_alerting::{alert_kind, evaluate_alerting};
 pub use evaluate_check_conditions::{EvaluateCheckConditions, Evaluation};
 pub use lookup_domain_expiration::{LookupDomainExpiration, detect_domain_expiration_condition};
+pub use record_check_result::record_check_result;
 
 /// The monitor's timeout; PHP stream timeouts of zero still wait briefly, so never go below a second.
 pub(crate) fn timeout(monitor: &Monitor) -> Duration {

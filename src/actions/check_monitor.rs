@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use laravel::container::singleton;
+
 use super::{
     CheckDatabase, CheckDns, CheckHeartbeat, CheckHttp, CheckPing, CheckTcp, CheckTls, CheckUdp, CheckWebSocket,
     EvaluateCheckConditions, LookupDomainExpiration,
@@ -123,4 +125,10 @@ impl CheckMonitor {
             }
         }
     }
+}
+
+/// Jobs inject the checker, so tests can swap in one built from fake transports.
+#[singleton]
+async fn check_monitor() -> laravel::Result<CheckMonitor> {
+    Ok(CheckMonitor::default())
 }
