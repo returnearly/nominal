@@ -96,12 +96,16 @@ export default function Index({ monitors, stats, filters, apiManaged }: Props) {
                 onSubmit={(event) => {
                     event.preventDefault();
                     const data = new FormData(event.currentTarget);
+                    const field = (name: string) => {
+                        const value = data.get(name);
+                        return typeof value === 'string' && value !== '' ? value : undefined;
+                    };
                     router.get(
                         '/admin/monitors',
                         {
-                            q: String(data.get('q') || '') || undefined,
-                            type: String(data.get('type') || '') || undefined,
-                            tag: String(data.get('tag') || '') || undefined,
+                            q: field('q'),
+                            type: field('type'),
+                            tag: field('tag'),
                             status: filters.status || undefined,
                         },
                         { preserveState: true, replace: true },

@@ -51,9 +51,7 @@ pub async fn require_admin(auth: &Auth<User>) -> laravel::Result<User> {
     }
 }
 
-pub fn option_list(
-    items: impl IntoIterator<Item = (&'static str, &'static str)>,
-) -> Vec<serde_json::Value> {
+pub fn option_list(items: impl IntoIterator<Item = (&'static str, &'static str)>) -> Vec<serde_json::Value> {
     items
         .into_iter()
         .map(|(value, label)| serde_json::json!({ "value": value, "label": label }))

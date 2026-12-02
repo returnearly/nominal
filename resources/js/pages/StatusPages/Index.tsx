@@ -22,7 +22,11 @@ export default function Index({ pages }: { pages: StatusPageRow[] }) {
                         {pages.map((page) => (
                             <tr key={page.id} className="border-t border-nm-celadon/10">
                                 <td className="px-4 py-2">
-                                    <Link className="text-nm-celadon-mid hover:underline" href={`/status/${page.slug}`} target="_blank">
+                                    <Link
+                                        className="text-nm-celadon-mid hover:underline"
+                                        href={`/status/${page.slug}`}
+                                        target="_blank"
+                                    >
                                         {page.name}
                                     </Link>
                                 </td>

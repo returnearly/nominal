@@ -15,7 +15,13 @@ export default function Login() {
                         <>
                             <label className="block space-y-1.5 text-sm">
                                 <span>Email</span>
-                                <input className="nm-input" type="email" name="email" autoComplete="username" required />
+                                <input
+                                    className="nm-input"
+                                    type="email"
+                                    name="email"
+                                    autoComplete="username"
+                                    required
+                                />
                                 {errors.email && <span className="text-nm-down">{errors.email}</span>}
                             </label>
                             <label className="block space-y-1.5 text-sm">

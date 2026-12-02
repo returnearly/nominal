@@ -19,11 +19,15 @@ export default function Index({ results, filters }: Props) {
                 onSubmit={(event) => {
                     event.preventDefault();
                     const data = new FormData(event.currentTarget);
+                    const field = (name: string) => {
+                        const value = data.get(name);
+                        return typeof value === 'string' && value !== '' ? value : undefined;
+                    };
                     router.get(
                         '/admin/history',
                         {
-                            success: String(data.get('success') || '') || undefined,
-                            monitor_id: String(data.get('monitor_id') || '') || undefined,
+                            success: field('success'),
+                            monitor_id: field('monitor_id'),
                         },
                         { preserveState: true, replace: true },
                     );
@@ -61,14 +65,20 @@ export default function Index({ results, filters }: Props) {
                             <tr key={row.id} className="border-t border-nm-celadon/10">
                                 <td className="px-4 py-2 font-mono text-xs">{row.checked_at}</td>
                                 <td className="px-4 py-2">
-                                    <Link className="text-nm-celadon-mid hover:underline" href={`/admin/monitors/${row.monitor_id}`}>
+                                    <Link
+                                        className="text-nm-celadon-mid hover:underline"
+                                        href={`/admin/monitors/${row.monitor_id}`}
+                                    >
                                         {row.monitor_name}
                                     </Link>
                                 </td>
                                 <td className={`px-4 py-2 ${row.success ? 'status-up' : 'status-down'}`}>
                                     {row.success ? 'Up' : 'Down'}
                                 </td>
-                                <td className="px-4 py-2 font-mono">{row.latency_ms ?? '—'}{row.latency_ms != null ? 'ms' : ''}</td>
+                                <td className="px-4 py-2 font-mono">
+                                    {row.latency_ms ?? '—'}
+                                    {row.latency_ms != null ? 'ms' : ''}
+                                </td>
                                 <td className="px-4 py-2 text-nm-cream/70">{row.message ?? '—'}</td>
                             </tr>
                         ))}

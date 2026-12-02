@@ -88,12 +88,11 @@ pub async fn validate_access_token(
 async fn fetch_jwks(config: &CloudflareAccess) -> laravel::Result<Jwks> {
     let ttl = Duration::from_secs(config.jwks_cache_ttl.max(60));
 
-    if let Ok(guard) = JWKS_CACHE.lock() {
-        if let Some(cache) = guard.as_ref() {
-            if cache.fetched_at.elapsed() < ttl {
-                return serde_json::from_str(&cache.body).map_err(|_| laravel::abort(401));
-            }
-        }
+    if let Ok(guard) = JWKS_CACHE.lock()
+        && let Some(cache) = guard.as_ref()
+        && cache.fetched_at.elapsed() < ttl
+    {
+        return serde_json::from_str(&cache.body).map_err(|_| laravel::abort(401));
     }
 
     let response = laravel::http::client::get(config.certs_url())

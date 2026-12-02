@@ -72,25 +72,22 @@ pub async fn index(auth: Auth<User>, Query(filters): Query<MonitorFilters>) -> l
 
     let mut query = Monitor::query().filter(Monitor::not_deleted());
 
-    if let Some(status) = filters.status.as_deref().filter(|value| !value.is_empty()) {
-        if let Ok(status) = serde_json::from_value::<MonitorStatus>(serde_json::Value::String(status.into())) {
-            query = query.filter(Monitor::status.eq(status));
-        }
+    if let Some(status) = filters.status.as_deref().filter(|value| !value.is_empty())
+        && let Ok(status) = serde_json::from_value::<MonitorStatus>(serde_json::Value::String(status.into()))
+    {
+        query = query.filter(Monitor::status.eq(status));
     }
-    if let Some(monitor_type) = filters.monitor_type.as_deref().filter(|value| !value.is_empty()) {
-        if let Ok(monitor_type) =
-            serde_json::from_value::<MonitorType>(serde_json::Value::String(monitor_type.into()))
-        {
-            query = query.filter(Monitor::monitor_type.eq(monitor_type));
-        }
+    if let Some(monitor_type) = filters.monitor_type.as_deref().filter(|value| !value.is_empty())
+        && let Ok(monitor_type) = serde_json::from_value::<MonitorType>(serde_json::Value::String(monitor_type.into()))
+    {
+        query = query.filter(Monitor::monitor_type.eq(monitor_type));
     }
     if let Some(tag) = filters.tag.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         query = query.filter(Monitor::tagged(tag));
     }
     if let Some(q) = filters.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        query = query.filter(
-            Monitor::name.contains(q) | Monitor::target.contains(q) | Monitor::description.contains(q),
-        );
+        query =
+            query.filter(Monitor::name.contains(q) | Monitor::target.contains(q) | Monitor::description.contains(q));
     }
 
     let monitors = query.order_by(Monitor::name.asc()).get().await?;
@@ -269,14 +266,14 @@ pub async fn create(auth: Auth<User>) -> laravel::Result<Page> {
     let _user = require_admin(&auth).await?;
     laravel::abort_if(nominal_config().api_managed, 403)?;
 
-    Ok(form_page(None).await?)
+    form_page(None).await
 }
 
 pub async fn edit(auth: Auth<User>, monitor: Monitor) -> laravel::Result<Page> {
     let _user = require_admin(&auth).await?;
     laravel::abort_if(monitor.is_trashed() || nominal_config().api_managed, 404)?;
 
-    Ok(form_page(Some(monitor)).await?)
+    form_page(Some(monitor)).await
 }
 
 async fn form_page(monitor: Option<Monitor>) -> laravel::Result<Page> {
@@ -355,11 +352,7 @@ pub async fn store(auth: Auth<User>, form: Valid<StoreMonitor>) -> laravel::Resu
     Ok(Redirect::to(format!("/admin/monitors/{}", monitor.id)).with("status", "Monitor created."))
 }
 
-pub async fn update(
-    auth: Auth<User>,
-    monitor: Monitor,
-    form: Valid<StoreMonitor>,
-) -> laravel::Result<Redirect> {
+pub async fn update(auth: Auth<User>, monitor: Monitor, form: Valid<StoreMonitor>) -> laravel::Result<Redirect> {
     let _user = require_admin(&auth).await?;
     laravel::abort_if(monitor.is_trashed() || nominal_config().api_managed, 404)?;
 
@@ -394,9 +387,9 @@ pub async fn resume(auth: Auth<User>, mut monitor: Monitor) -> laravel::Result<R
 
 fn form_to_input(form: &StoreMonitor, creating: bool) -> MonitorInput {
     let tags = match &form.tags {
-        Sometimes::Present(value) => Some(Some(
-            normalize_tags(&value.split(',').map(str::trim).map(str::to_string).collect::<Vec<_>>()),
-        )),
+        Sometimes::Present(value) => Some(Some(normalize_tags(
+            &value.split(',').map(str::trim).map(str::to_string).collect::<Vec<_>>(),
+        ))),
         Sometimes::Missing if creating => Some(Some(Vec::new())),
         Sometimes::Missing => None,
     };

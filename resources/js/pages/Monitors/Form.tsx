@@ -56,7 +56,12 @@ export default function MonitorForm({ mode, monitor, types, methods, ipFamilies 
                             </label>
                             <label className="space-y-1.5 text-sm">
                                 <span>Type</span>
-                                <select className="nm-input" name="type" defaultValue={monitor?.type ?? 'http'} required>
+                                <select
+                                    className="nm-input"
+                                    name="type"
+                                    defaultValue={monitor?.type ?? 'http'}
+                                    required
+                                >
                                     {types.map((type) => (
                                         <option key={type.value} value={type.value}>
                                             {type.label}
@@ -76,7 +81,12 @@ export default function MonitorForm({ mode, monitor, types, methods, ipFamilies 
                             </label>
                             <label className="space-y-1.5 text-sm sm:col-span-2">
                                 <span>Target</span>
-                                <input className="nm-input" name="target" defaultValue={monitor?.target ?? ''} required />
+                                <input
+                                    className="nm-input"
+                                    name="target"
+                                    defaultValue={monitor?.target ?? ''}
+                                    required
+                                />
                                 {errors.target && <span className="text-nm-down">{errors.target}</span>}
                             </label>
                             <label className="space-y-1.5 text-sm">
@@ -101,7 +111,11 @@ export default function MonitorForm({ mode, monitor, types, methods, ipFamilies 
                             </label>
                             <label className="space-y-1.5 text-sm">
                                 <span>IP family</span>
-                                <select className="nm-input" name="ip_family" defaultValue={monitor?.ip_family ?? 'any'}>
+                                <select
+                                    className="nm-input"
+                                    name="ip_family"
+                                    defaultValue={monitor?.ip_family ?? 'any'}
+                                >
                                     {ipFamilies.map((family) => (
                                         <option key={family.value} value={family.value}>
                                             {family.label}
@@ -137,7 +151,12 @@ export default function MonitorForm({ mode, monitor, types, methods, ipFamilies 
 
                         <div className="flex flex-wrap gap-4 text-sm">
                             <label className="flex items-center gap-2">
-                                <input type="checkbox" name="enabled" value="1" defaultChecked={monitor?.enabled ?? true} />
+                                <input
+                                    type="checkbox"
+                                    name="enabled"
+                                    value="1"
+                                    defaultChecked={monitor?.enabled ?? true}
+                                />
                                 Enabled
                             </label>
                             <label className="flex items-center gap-2">

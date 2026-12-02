@@ -8,11 +8,7 @@ use crate::models::User;
 
 /// Applies Nominal's `INTERFACE_AUTH` mode before admin routes run.
 #[middleware]
-pub async fn apply_interface_auth(
-    auth: Auth<User>,
-    request: Request,
-    next: Next,
-) -> laravel::Result<Response> {
+pub async fn apply_interface_auth(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let mode = laravel::config().section::<Nominal>().interface_auth;
 
     match mode {
@@ -45,10 +41,7 @@ async fn authenticate_cloudflare(request: &Request, auth: &Auth<User>) -> larave
     };
 
     let claims = crate::http::cloudflare::validate_access_token(assertion, &config, audience).await?;
-    let email = claims
-        .email
-        .or(claims.common_name)
-        .ok_or_else(|| laravel::abort(401))?;
+    let email = claims.email.or(claims.common_name).ok_or_else(|| laravel::abort(401))?;
 
     provision_cloudflare_user(auth, &email, claims.name.as_deref()).await?;
 

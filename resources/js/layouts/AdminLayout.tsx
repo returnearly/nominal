@@ -13,13 +13,7 @@ const NAV = [
     { href: '/admin/settings', label: 'Settings' },
 ];
 
-export default function AdminLayout({
-    children,
-    title,
-}: {
-    children: ReactNode;
-    title?: string;
-}) {
+export default function AdminLayout({ children, title }: { children: ReactNode; title?: string }) {
     const page = usePage<SharedProps>();
     const { auth, nominal, flash, name } = page.props;
     const path = typeof window !== 'undefined' ? window.location.pathname : '';
@@ -59,7 +53,12 @@ export default function AdminLayout({
                         )}
                         {auth.user && <span className="hidden sm:inline">{auth.user.email}</span>}
                         {auth.interfaceAuth === 'login' && auth.user && (
-                            <Link href="/admin/logout" method="post" as="button" className="nm-btn nm-btn-ghost !py-1.5 !text-sm">
+                            <Link
+                                href="/admin/logout"
+                                method="post"
+                                as="button"
+                                className="nm-btn nm-btn-ghost !py-1.5 !text-sm"
+                            >
                                 Log out
                             </Link>
                         )}
@@ -85,7 +84,10 @@ export default function AdminLayout({
                     </div>
                 )}
                 {toast && (
-                    <div className="mb-4 rounded-lg border border-nm-celadon/30 bg-nm-celadon/10 px-4 py-3 text-sm" role="status">
+                    <div
+                        className="mb-4 rounded-lg border border-nm-celadon/30 bg-nm-celadon/10 px-4 py-3 text-sm"
+                        role="status"
+                    >
                         {toast}
                     </div>
                 )}

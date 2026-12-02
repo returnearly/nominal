@@ -25,26 +25,26 @@ pub async fn index(auth: Auth<User>, Query(filters): Query<HistoryFilters>) -> l
         }
     }
 
-    if let Some(monitor_id) = filters.monitor_id.as_deref() {
-        if let Ok(id) = monitor_id.parse::<Uuid>() {
-            query = query.filter(CheckResult::monitor_id.eq(id));
-        }
+    if let Some(monitor_id) = filters.monitor_id.as_deref()
+        && let Ok(id) = monitor_id.parse::<Uuid>()
+    {
+        query = query.filter(CheckResult::monitor_id.eq(id));
     }
 
     let rows = query.get().await?;
-    let monitor_ids: Vec<Uuid> = rows.iter().map(|row| row.monitor_id).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let monitor_ids: Vec<Uuid> = rows
+        .iter()
+        .map(|row| row.monitor_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let monitors = if monitor_ids.is_empty() {
         Vec::new()
     } else {
-        Monitor::query()
-            .filter(Monitor::id.is_in(monitor_ids))
-            .get()
-            .await?
+        Monitor::query().filter(Monitor::id.is_in(monitor_ids)).get().await?
     };
-    let names: std::collections::HashMap<Uuid, String> = monitors
-        .into_iter()
-        .map(|monitor| (monitor.id, monitor.name))
-        .collect();
+    let names: std::collections::HashMap<Uuid, String> =
+        monitors.into_iter().map(|monitor| (monitor.id, monitor.name)).collect();
 
     let results: Vec<_> = rows
         .into_iter()

@@ -33,11 +33,7 @@ pub async fn ensure_anonymous_operator(auth: &Auth<User>) -> laravel::Result<Use
 }
 
 /// Creates or updates a Cloudflare Access user and signs them into the session.
-pub async fn provision_cloudflare_user(
-    auth: &Auth<User>,
-    email: &str,
-    name: Option<&str>,
-) -> laravel::Result<User> {
+pub async fn provision_cloudflare_user(auth: &Auth<User>, email: &str, name: Option<&str>) -> laravel::Result<User> {
     let email = email.trim().to_ascii_lowercase();
     laravel::abort_if(email.is_empty(), 401)?;
 

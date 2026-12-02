@@ -57,7 +57,10 @@ export default function MonitorCard({ monitor }: { monitor: MonitorCardData }) {
             {monitor.tags.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                     {monitor.tags.map((tag) => (
-                        <span key={tag} className="rounded-full bg-nm-celadon/10 px-2 py-0.5 text-xs text-nm-celadon-mid">
+                        <span
+                            key={tag}
+                            className="rounded-full bg-nm-celadon/10 px-2 py-0.5 text-xs text-nm-celadon-mid"
+                        >
                             {tag}
                         </span>
                     ))}

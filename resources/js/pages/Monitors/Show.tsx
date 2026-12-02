@@ -100,7 +100,9 @@ export default function Show({ monitor, history, trend, apiManaged }: Props) {
                     </div>
                     <div>
                         <div className="text-xs uppercase tracking-wide text-nm-cream/45">Interval</div>
-                        <div>{monitor.interval_seconds}s / timeout {monitor.timeout_seconds}s</div>
+                        <div>
+                            {monitor.interval_seconds}s / timeout {monitor.timeout_seconds}s
+                        </div>
                     </div>
                     <div>
                         <div className="text-xs uppercase tracking-wide text-nm-cream/45">Type</div>

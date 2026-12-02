@@ -77,10 +77,7 @@ pub async fn store_token(
 ) -> laravel::Result<Redirect> {
     let plain = create_api_token(&user, &form.name).await?;
 
-    Ok(Redirect::to("/admin/settings").with(
-        "status",
-        format!("Token created. Copy it now: {plain}"),
-    ))
+    Ok(Redirect::to("/admin/settings").with("status", format!("Token created. Copy it now: {plain}")))
 }
 
 pub async fn destroy_token(auth: Auth<User>, Params(id): Params<String>) -> laravel::Result<Redirect> {
