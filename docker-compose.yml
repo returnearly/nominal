@@ -1,142 +1,125 @@
 name: ${EMDASH_TASK_NAME:-nominal}
 
 x-nominal-environment: &nominal-environment
-  APP_NAME: Nominal
-  APP_ENV: local
-  APP_DEBUG: "true"
-  APP_URL: "http://localhost:${EMDASH_PORT:-8000}"
-  APP_KEY: ${APP_KEY}
-  PROBE_REGION: local
-  DB_CONNECTION: sqlite
-  DB_DATABASE: /var/www/html/database/database.sqlite
-  CACHE_STORE: redis
-  QUEUE_CONNECTION: database
-  BROADCAST_CONNECTION: reverb
-  REDIS_HOST: redis
-  REDIS_PORT: 6379
-  REVERB_APP_ID: nominal
-  REVERB_APP_KEY: ${REVERB_APP_KEY:-nominal-key}
-  REVERB_APP_SECRET: ${REVERB_APP_SECRET:-nominal-secret}
-  OCTANE_SERVER: frankenphp
-  INTERFACE_AUTH: none
-  PHP_OPCACHE_ENABLE: "1"
-  PHP_OPCACHE_VALIDATE_TIMESTAMPS: "1"
-  PHP_OPCACHE_REVALIDATE_FREQ: "0"
-  PHP_SESSION_COOKIE_SECURE: "0"
-
-x-code-volumes: &code-volumes
-  - .:/var/www/html
-  - composer-vendor:/var/www/html/vendor
-  - bootstrap-cache:/var/www/html/bootstrap/cache
+    APP_NAME: Nominal
+    APP_ENV: local
+    APP_DEBUG: 'true'
+    APP_URL: 'http://localhost:${EMDASH_PORT:-8000}'
+    APP_KEY: ${APP_KEY}
+    APP_BASE_PATH: /app
+    PROBE_REGION: local
+    DATABASE_URL: sqlite:///app/database/database.sqlite
+    CACHE_STORE: redis
+    QUEUE_CONNECTION: database
+    BROADCAST_CONNECTION: reverb
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    REVERB_APP_ID: nominal
+    REVERB_APP_KEY: ${REVERB_APP_KEY:-nominal-key}
+    REVERB_APP_SECRET: ${REVERB_APP_SECRET:-nominal-secret}
+    SERVER_HOST: 0.0.0.0
+    SERVER_PORT: 8080
+    INTERFACE_AUTH: none
 
 services:
-  app:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      target: development
-    image: returnearly/nominal:local
-    restart: always
-    ports:
-      - "${EMDASH_PORT:-8000}:8080"
-    environment:
-      <<: *nominal-environment
-      AUTORUN_ENABLED: "true"
-      AUTORUN_LARAVEL_MIGRATION_SEED: "true"
-      AUTORUN_LARAVEL_OPTIMIZE: "false"
-      AUTORUN_LARAVEL_CONFIG_CACHE: "false"
-      AUTORUN_LARAVEL_ROUTE_CACHE: "false"
-      AUTORUN_LARAVEL_VIEW_CACHE: "false"
-      AUTORUN_LARAVEL_EVENT_CACHE: "false"
-      SSL_MODE: "off"
-      REVERB_HOST: reverb
-      REVERB_PORT: 8080
-      REVERB_SCHEME: http
-      REVERB_CLIENT_HOST: localhost
-      REVERB_CLIENT_PORT: ${EMDASH_REVERB_PORT:-8080}
-      REVERB_CLIENT_SCHEME: http
-    command: ["php", "artisan", "octane:start", "--server=frankenphp", "--host=0.0.0.0", "--port=8080", "--admin-port=2019", "--watch"]
-    healthcheck:
-      test: ["CMD", "healthcheck-octane"]
-      start_period: 10s
-    volumes: *code-volumes
-    depends_on:
-      redis:
-        condition: service_healthy
+    app:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile
+            target: development
+        image: returnearly/nominal:local
+        restart: always
+        ports:
+            - '${EMDASH_PORT:-8000}:8080'
+        environment:
+            <<: *nominal-environment
+            REVERB_HOST: reverb
+            REVERB_PORT: 8080
+            REVERB_SCHEME: http
+            REVERB_CLIENT_HOST: localhost
+            REVERB_CLIENT_PORT: ${EMDASH_REVERB_PORT:-8080}
+            REVERB_CLIENT_SCHEME: http
+        command: ['sh', '/app/deploy/railway/web.sh']
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/up']
+            interval: 10s
+            timeout: 3s
+            retries: 3
+            start_period: 20s
+        volumes:
+            - sqlite-data:/app/database
+            - storage-data:/app/storage
+        depends_on:
+            redis:
+                condition: service_healthy
 
-  worker:
-    image: returnearly/nominal:local
-    restart: always
-    deploy:
-      replicas: 2
-    cap_add:
-      - NET_RAW
-    command: ["sh", "-c", "php artisan queue:work --queue=checks.$${PROBE_REGION:-local},default --sleep=1 --tries=1"]
-    healthcheck:
-      test: ["CMD", "healthcheck-queue"]
-      start_period: 10s
-    environment:
-      <<: *nominal-environment
-      AUTORUN_ENABLED: "false"
-      REVERB_HOST: reverb
-      REVERB_PORT: 8080
-      REVERB_SCHEME: http
-    volumes: *code-volumes
-    depends_on:
-      redis:
-        condition: service_healthy
-      app:
-        condition: service_healthy
+    worker:
+        image: returnearly/nominal:local
+        restart: always
+        deploy:
+            replicas: 2
+        cap_add:
+            - NET_RAW
+        command: ['sh', '/app/deploy/railway/worker.sh']
+        environment:
+            <<: *nominal-environment
+            REVERB_HOST: reverb
+            REVERB_PORT: 8080
+            REVERB_SCHEME: http
+        volumes:
+            - sqlite-data:/app/database
+            - storage-data:/app/storage
+        depends_on:
+            redis:
+                condition: service_healthy
+            app:
+                condition: service_healthy
 
-  scheduler:
-    image: returnearly/nominal:local
-    restart: always
-    command: ["php", "artisan", "schedule:work"]
-    healthcheck:
-      test: ["CMD", "healthcheck-schedule"]
-      start_period: 10s
-    environment:
-      <<: *nominal-environment
-      AUTORUN_ENABLED: "false"
-    volumes: *code-volumes
-    depends_on:
-      redis:
-        condition: service_healthy
-      app:
-        condition: service_healthy
+    scheduler:
+        image: returnearly/nominal:local
+        restart: always
+        command: ['sh', '/app/deploy/railway/scheduler.sh']
+        environment:
+            <<: *nominal-environment
+        volumes:
+            - sqlite-data:/app/database
+            - storage-data:/app/storage
+        depends_on:
+            redis:
+                condition: service_healthy
+            app:
+                condition: service_healthy
 
-  reverb:
-    image: returnearly/nominal:local
-    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
-    healthcheck:
-      test: ["CMD", "healthcheck-reverb"]
-      start_period: 10s
-    environment:
-      <<: *nominal-environment
-      AUTORUN_ENABLED: "false"
-      REVERB_HOST: localhost
-      REVERB_PORT: "${EMDASH_REVERB_PORT:-8080}"
-      REVERB_SCHEME: http
-      REVERB_SERVER_HOST: 0.0.0.0
-      REVERB_SERVER_PORT: 8080
-    volumes: *code-volumes
-    ports:
-      - "${EMDASH_REVERB_PORT:-8080}:8080"
-    depends_on:
-      redis:
-        condition: service_healthy
+    reverb:
+        image: returnearly/nominal:local
+        command: ['nominal', 'reverb:start', '--host=0.0.0.0', '--port=8080']
+        environment:
+            <<: *nominal-environment
+            REVERB_HOST: localhost
+            REVERB_PORT: '${EMDASH_REVERB_PORT:-8080}'
+            REVERB_SCHEME: http
+            REVERB_SERVER_HOST: 0.0.0.0
+            REVERB_SERVER_PORT: 8080
+        volumes:
+            - sqlite-data:/app/database
+            - storage-data:/app/storage
+        ports:
+            - '${EMDASH_REVERB_PORT:-8080}:8080'
+        depends_on:
+            redis:
+                condition: service_healthy
 
-  redis:
-    image: redis:8-alpine
-    ports:
-      - "${EMDASH_REDIS_PORT:-6379}:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+    redis:
+        image: redis:8-alpine
+        ports:
+            - '${EMDASH_REDIS_PORT:-6379}:6379'
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 10s
+            timeout: 3s
+            retries: 3
+            start_period: 5s
 
 volumes:
-  composer-vendor:
-  bootstrap-cache:
+    sqlite-data:
+    storage-data:

@@ -1,9 +1,138 @@
 @import 'tailwindcss';
+@import url('https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700|ibm-plex-mono:400,500');
 
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
+@source '../js';
+
+@source not '../../src';
+@source not '../../storage';
+@source not '../../target';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --color-nm-cream: #fdfff8;
+    --color-nm-mint: #f3f7eb;
+    --color-nm-sage: #e0eadd;
+    --color-nm-sage-strong: #d1decd;
+    --color-nm-ink: #151414;
+    --color-nm-ink-soft: #272c2b;
+    --color-nm-celadon: #5adeb7;
+    --color-nm-celadon-mid: #95e6cd;
+    --color-nm-celadon-soft: #e0f8f2;
+    --color-nm-down: #e11d1d;
+    --color-nm-mist: #b5c4f5;
+    --color-nm-void: #030a08;
+    --color-nm-forest: #0c1613;
+}
+
+:root {
+    color-scheme: dark;
+    --nm-grid: 3.5rem;
+}
+
+html,
+body,
+#app {
+    min-height: 100%;
+}
+
+body {
+    margin: 0;
+    color: var(--color-nm-cream);
+    background-color: var(--color-nm-void);
+    background-image:
+        linear-gradient(color-mix(in oklab, var(--color-nm-celadon) 7%, transparent) 1px, transparent 1px),
+        linear-gradient(90deg, color-mix(in oklab, var(--color-nm-celadon) 7%, transparent) 1px, transparent 1px),
+        radial-gradient(
+            ellipse 75% 55% at 50% 28%,
+            color-mix(in oklab, var(--color-nm-celadon) 7%, transparent),
+            transparent 70%
+        );
+    background-size:
+        var(--nm-grid) var(--nm-grid),
+        var(--nm-grid) var(--nm-grid),
+        100% 100%;
+    background-attachment: fixed;
+    font-family: var(--font-sans);
+}
+
+::selection {
+    color: var(--color-nm-ink);
+    background: var(--color-nm-celadon-mid);
+}
+
+.nm-panel {
+    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 14%, transparent);
+    background: color-mix(in oklab, var(--color-nm-forest) 88%, black);
+}
+
+.nm-input {
+    width: 100%;
+    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 18%, transparent);
+    background: color-mix(in oklab, var(--color-nm-void) 70%, black);
+    color: var(--color-nm-cream);
+    border-radius: 0.5rem;
+    padding: 0.625rem 0.75rem;
+}
+
+.nm-input:focus {
+    outline: 2px solid color-mix(in oklab, var(--color-nm-celadon) 55%, transparent);
+    outline-offset: 1px;
+}
+
+.nm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    padding: 0.625rem 1rem;
+    font-weight: 600;
+    transition:
+        background-color 120ms ease,
+        border-color 120ms ease,
+        transform 120ms ease;
+}
+
+.nm-btn:active {
+    transform: translateY(1px);
+}
+
+.nm-btn-primary {
+    background: var(--color-nm-celadon);
+    color: var(--color-nm-ink);
+}
+
+.nm-btn-primary:hover {
+    background: var(--color-nm-celadon-mid);
+}
+
+.nm-btn-ghost {
+    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 22%, transparent);
+    background: transparent;
+    color: var(--color-nm-cream);
+}
+
+.nm-btn-ghost:hover {
+    background: color-mix(in oklab, var(--color-nm-celadon) 12%, transparent);
+}
+
+.nm-btn-danger {
+    background: color-mix(in oklab, var(--color-nm-down) 88%, black);
+    color: white;
+}
+
+.status-up {
+    color: var(--color-nm-celadon);
+}
+
+.status-down {
+    color: var(--color-nm-down);
+}
+
+.status-pending,
+.status-paused,
+.status-maintenance {
+    color: var(--color-nm-mist);
 }

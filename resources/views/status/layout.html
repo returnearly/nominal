@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"{% if page.dark %} class="dark"{% endif %}>
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{{ page.name }}</title>
+        <meta name="description" content="{{ page.headline or page.description or page.name }}">
+        <link rel="icon" href="{{ page.favicon_url or url("/favicon.svg") }}">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link href="https://fonts.bunny.net/css?family=inter:400,500,600,700" rel="stylesheet" />
+        {% if page.refresh_seconds > 0 and not disable_refresh %}
+            <meta http-equiv="refresh" content="{{ page.refresh_seconds }}">
+        {% endif %}
+        {% include "status.styles" %}
+        {% include "status.history-styles" %}
+        {% if page.custom_css %}
+            <style>{{ page.custom_css|safe }}</style>
+        {% endif %}
+    </head>
+    <body class="nm-status{% if page.dark %} dark{% endif %}">
+        {% block content %}{% endblock %}
+        {% include "status.local-time-script" %}
+    </body>
+</html>

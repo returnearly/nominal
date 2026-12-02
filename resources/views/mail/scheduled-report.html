@@ -1,0 +1,43 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ name }}</h1>
+
+    <p>{{ summary.period }}</p>
+
+    <p>Overall uptime: {{ summary.uptime }}. Downtime: {{ summary.downtime }}. Outages: {{ summary.outages }}.</p>
+
+    {% if summary.rows %}
+        {% call mail.table() %}
+            <table>
+                <thead>
+                    <tr>
+                        <th align="left">Monitor</th>
+                        <th align="right">Uptime</th>
+                        <th align="right">Downtime</th>
+                        <th align="right">Outages</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in summary.rows %}
+                        <tr>
+                            <td align="left">{{ row.name }}</td>
+                            <td align="right">{{ row.uptime }}</td>
+                            <td align="right">{{ row.downtime }}</td>
+                            <td align="right">{{ row.outages }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endcall %}
+    {% else %}
+        <p>No monitors matched this report.</p>
+    {% endif %}
+
+    <p>Uptime is the share of checks that succeeded. Downtime is that failed share of the period.</p>
+
+    {% if summary.note %}
+        <p>{{ summary.note }}</p>
+    {% endif %}
+{% endblock %}

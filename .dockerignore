@@ -8,10 +8,10 @@
 /.editorconfig
 /.gitattributes
 /README.md
-/docker
 /docker-compose.yml
 /node_modules
 /vendor
+/target
 /tests
 /phpunit.xml
 /frankenphp
@@ -22,3 +22,5 @@
 /bootstrap/cache/*
 /public/hot
 /public/build
+/*.md
+!/LICENSE.md

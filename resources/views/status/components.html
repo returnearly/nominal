@@ -1,0 +1,94 @@
+{% macro local_time(at, format="day", class=none) -%}
+<time datetime="{{ at.iso }}" data-local-time="{{ format }}"{% if class %} class="{{ class }}"{% endif %}>{{ at.datetime if format == "datetime" else at.day }}</time>
+{%- endmacro %}
+
+{% macro status_badge(badge) -%}
+<span data-status="{{ badge.value }}" class="nm-status-badge">
+    <span class="nm-status-dot"></span>
+    {{ badge.label }}
+</span>
+{%- endmacro %}
+
+{% macro brand(page) -%}
+<a href="{{ page.home_url }}" class="nm-status-brand">
+    {% if page.logo_url %}
+        <img src="{{ page.logo_url }}" alt="{{ page.name }}" class="nm-status-logo">
+    {% else %}
+        <span class="nm-status-logo">{% include "status.logo" %}</span>
+    {% endif %}
+    <span>
+        <span class="nm-status-title">{{ page.name }}</span>
+        {% if page.headline %}
+            <p class="nm-status-kicker">{{ page.headline }}</p>
+        {% endif %}
+    </span>
+</a>
+{%- endmacro %}
+
+{% macro check_tip(check) -%}
+<span class="nm-beat-tip" role="tooltip">
+    <span class="nm-beat-tip-k">TIMESTAMP</span>
+    {{ local_time(check.checked, "datetime") }}
+    <span class="nm-beat-tip-k">RESPONSE TIME</span>
+    <span>{{ check.latency }}</span>
+    {% if check.message %}
+        <span class="nm-beat-tip-k">ERROR</span>
+        <span>{{ check.message }}</span>
+    {% endif %}
+    {% if check.probe %}
+        <span class="nm-beat-tip-k">PROBE</span>
+        <span>{{ check.probe }}</span>
+    {% endif %}
+    {% if check.conditions %}
+        <span class="nm-beat-tip-k">CONDITIONS</span>
+        {% for condition in check.conditions %}
+            <span>{{ "✓" if condition.passed else "✗" }} {{ condition.expression }}</span>
+        {% endfor %}
+    {% endif %}
+</span>
+{%- endmacro %}
+
+{% macro monitor_card(monitor) -%}
+<article class="nm-card">
+    <header class="nm-card-header">
+        <div class="nm-card-copy">
+            <h3 class="nm-card-name">{{ monitor.name }}</h3>
+            {% if monitor.target is not none %}
+                <p class="nm-card-meta">
+                    <span>{{ monitor.target }}</span>
+                </p>
+            {% endif %}
+            {% if monitor.tags %}
+                <ul class="nm-card-tags">
+                    {% for tag in monitor.tags %}
+                        <li class="nm-tag">{{ tag }}</li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+            {% if monitor.maintenance %}
+                <p class="nm-card-maintenance">{{ monitor.maintenance }}</p>
+            {% endif %}
+        </div>
+        {{ status_badge(monitor.badge) }}
+    </header>
+
+    <div class="nm-card-chart">
+        <div data-heartbeat class="nm-heartbeat">
+            {% for _ in range(monitor.padding) %}
+                <span data-check="empty" class="nm-beat-empty" title="No check yet"></span>
+            {% endfor %}
+            {% for check in monitor.beats %}
+                <span data-check="{{ "up" if check.up else "down" }}" class="{{ "nm-beat-up" if check.up else "nm-beat-down" }}">
+                    {{ check_tip(check) }}
+                </span>
+            {% endfor %}
+        </div>
+        {% if monitor.oldest_at and monitor.newest_at %}
+            <div class="nm-range">
+                <span>{{ monitor.oldest_at|for_humans }}</span>
+                <span>{{ monitor.newest_at|for_humans }}</span>
+            </div>
+        {% endif %}
+    </div>
+</article>
+{%- endmacro %}
