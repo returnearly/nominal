@@ -90,7 +90,7 @@ impl StatusPage {
             return self.path_url();
         };
 
-        let scheme = url::Url::parse(&laravel::url::to("/"))
+        let scheme = url::Url::parse(&laravel::config().app.url)
             .map(|url| url.scheme().to_string())
             .unwrap_or_else(|_| "https".into());
 
@@ -99,7 +99,7 @@ impl StatusPage {
 
     /// Whether `host` is the app's own host from `APP_URL`, which never serves a custom domain page.
     pub fn host_matches_app(host: &str) -> bool {
-        let Some(app_host) = url::Url::parse(&laravel::url::to("/"))
+        let Some(app_host) = url::Url::parse(&laravel::config().app.url)
             .ok()
             .and_then(|url| url.host_str().map(String::from))
         else {

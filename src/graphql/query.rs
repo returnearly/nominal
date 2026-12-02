@@ -27,7 +27,7 @@ impl Query {
         let mut condition = models::Monitor::not_deleted();
 
         if let Some(tag) = tag.as_deref() {
-            condition = condition & models::Monitor::tagged(tag);
+            condition &= models::Monitor::tagged(tag);
         }
 
         let monitors = models::Monitor::query().filter(condition).get().await.resolve()?;

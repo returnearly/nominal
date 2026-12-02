@@ -77,7 +77,7 @@ async fn status_badges_render_svg_and_shields_json(app: Application) -> laravel:
     let path = format!("/embed/badges/{}", monitor.id);
 
     let svg = app
-        .get(&format!("{path}/status.svg"))
+        .get(format!("{path}/status.svg"))
         .await
         .assert_ok()
         .assert_header("content-type", "image/svg+xml; charset=utf-8")
@@ -90,7 +90,7 @@ async fn status_badges_render_svg_and_shields_json(app: Application) -> laravel:
 
     record_check_result(&mut monitor, None, &result(true, 120)).await?;
 
-    app.get(&format!("{path}/status.json"))
+    app.get(format!("{path}/status.json"))
         .await
         .assert_ok()
         .assert_json(json!({
@@ -109,7 +109,7 @@ async fn windowed_badges(app: Application) -> laravel::Result<()> {
     let mut monitor = monitor().await?;
     let path = format!("/embed/badges/{}", monitor.id);
 
-    app.get(&format!("{path}/uptime")).await.assert_ok().assert_json(json!({
+    app.get(format!("{path}/uptime")).await.assert_ok().assert_json(json!({
         "schemaVersion": 1,
         "label": "uptime 24h",
         "message": "n/a",
@@ -123,7 +123,7 @@ async fn windowed_badges(app: Application) -> laravel::Result<()> {
         record_check_result(&mut monitor, None, &result(success, latency)).await?;
     }
 
-    app.get(&format!("{path}/uptime/7d/badge.json"))
+    app.get(format!("{path}/uptime/7d/badge.json"))
         .await
         .assert_ok()
         .assert_json_path("label", "uptime 7d")
@@ -132,7 +132,7 @@ async fn windowed_badges(app: Application) -> laravel::Result<()> {
         .assert_json_path("uptime", 0.75)
         .assert_json_path("samples", 4);
 
-    app.get(&format!("{path}/latency/1h"))
+    app.get(format!("{path}/latency/1h"))
         .await
         .assert_ok()
         .assert_json_path("message", "500ms")
@@ -140,21 +140,21 @@ async fn windowed_badges(app: Application) -> laravel::Result<()> {
         .assert_json_path("latency_ms", 500);
 
     let svg = app
-        .get(&format!("{path}/latency/badge.svg"))
+        .get(format!("{path}/latency/badge.svg"))
         .await
         .assert_ok()
         .assert_header("content-type", "image/svg+xml; charset=utf-8")
         .text();
     assert!(svg.contains("aria-label=\"latency 24h: 500ms\""));
 
-    app.get(&format!("{path}/uptime/91d")).await.assert_not_found();
-    app.get(&format!("{path}/uptime/1w")).await.assert_not_found();
-    app.get(&format!("{path}/status")).await.assert_not_found();
-    app.get(&format!("{path}/downtime/badge.svg")).await.assert_not_found();
+    app.get(format!("{path}/uptime/91d")).await.assert_not_found();
+    app.get(format!("{path}/uptime/1w")).await.assert_not_found();
+    app.get(format!("{path}/status")).await.assert_not_found();
+    app.get(format!("{path}/downtime/badge.svg")).await.assert_not_found();
     app.get("/embed/badges/not-a-uuid/status.svg").await.assert_not_found();
 
     monitor.soft_delete().await?;
-    app.get(&format!("{path}/status.svg")).await.assert_not_found();
+    app.get(format!("{path}/status.svg")).await.assert_not_found();
 
     Ok(())
 }

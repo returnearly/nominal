@@ -183,7 +183,7 @@ impl StatusPageHealth {
     /// and maintenance flags with their impacts.
     pub fn from_statuses(monitors: &[MonitorStatus], incidents: &[(bool, bool, IncidentImpact)]) -> Self {
         let down = monitors.iter().filter(|status| **status == MonitorStatus::Down).count();
-        let windows = monitors.iter().any(|status| *status == MonitorStatus::Maintenance);
+        let windows = monitors.contains(&MonitorStatus::Maintenance);
 
         if !monitors.is_empty() && down == monitors.len() {
             return Self::MajorOutage;

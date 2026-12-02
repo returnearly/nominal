@@ -26,6 +26,7 @@ mod save_monitor;
 mod save_notification_channel;
 mod save_scheduled_report;
 mod scheduled_reports;
+mod status_page_snapshot;
 mod status_pages;
 
 use std::time::Duration;
@@ -74,6 +75,10 @@ pub use save_scheduled_report::{
 pub use scheduled_reports::{
     next_scheduled_report_run, resolve_scheduled_report_monitors, resolve_scheduled_report_period,
     send_due_scheduled_reports, send_scheduled_report,
+};
+pub use status_page_snapshot::{
+    IncidentView, LocalTime, PageView, StatusPageSnapshot, load_recent_check_results, public_status_page_by_host,
+    public_status_page_by_slug,
 };
 pub use status_pages::{
     IncidentInput, IncidentUpdateInput, StatusPageInput, StatusPageListingInput, add_incident_update, save_incident,

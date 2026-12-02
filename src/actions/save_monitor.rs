@@ -403,7 +403,7 @@ pub async fn heartbeat_slug_validation_message(
     let mut taken = Monitor::heartbeat_slug.eq(slug);
 
     if let Some(ignore) = ignore {
-        taken = taken & Monitor::id.ne(ignore);
+        taken &= Monitor::id.ne(ignore);
     }
 
     if Monitor::query().filter(taken).exists().await?

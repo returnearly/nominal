@@ -2,7 +2,7 @@ use laravel::config::mail::MailerConfig;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, restrict_status_page_host};
 use crate::mail::{SmtpMailer, SmtpSettings, SmtpTransport};
 use crate::models::User;
 use crate::routes;
@@ -33,9 +33,12 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            // Status pages answer on any custom domain; `restrict_status_page_host` keeps those
+            // hosts to their status page.
+            middleware.trust_hosts(["*"]);
+            middleware.append(restrict_status_page_host);
             middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
 }

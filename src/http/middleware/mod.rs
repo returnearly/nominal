@@ -1,11 +1,5 @@
 mod handle_inertia_requests;
-
-use laravel::http::{Next, middleware};
-use laravel::prelude::*;
+mod status_page_host;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
-
-#[middleware]
-pub async fn example_middleware(request: Request, next: Next) -> Response {
-    next.run(request).await
-}
+pub use status_page_host::restrict_status_page_host;

@@ -1,0 +1,45 @@
+{% extends "status.layout" %}
+
+{% block content %}
+{% from "status.components" import local_time, status_badge, brand %}
+<div class="nm-status-shell">
+    <header class="nm-status-header">
+        {{ brand(page) }}
+    </header>
+
+    <a class="nm-back" href="{{ page.home_url }}">← All systems</a>
+
+    <article class="nm-incident">
+        <div class="nm-incident-head">
+            <h1 class="nm-incident-title">{{ incident.title }}</h1>
+            {{ status_badge(incident.badge) }}
+        </div>
+        <p class="nm-incident-meta">
+            {{ incident.impact }} impact
+            · Started {{ local_time(incident.started) }}
+            {% if incident.resolved %}
+                · Resolved {{ local_time(incident.resolved) }}
+            {% endif %}
+        </p>
+
+        {% if incident.affected %}
+            <p class="nm-incident-meta">
+                Affected:
+                {{ incident.affected|join(", ") }}
+            </p>
+        {% endif %}
+
+        <div class="nm-timeline">
+            {% for update in incident.updates %}
+                <section class="nm-update">
+                    <strong>{{ update.status }}</strong>
+                    <p class="nm-incident-meta">{{ local_time(update.posted) }}</p>
+                    <p class="nm-incident-message">{{ update.message }}</p>
+                </section>
+            {% else %}
+                <p class="nm-incident-meta">No updates yet.</p>
+            {% endfor %}
+        </div>
+    </article>
+</div>
+{% endblock %}
