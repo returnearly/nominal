@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod badges;
 pub mod graphql;
 pub mod heartbeats;

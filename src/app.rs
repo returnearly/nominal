@@ -34,8 +34,10 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_middleware(|middleware, _| {
             // Status pages answer on any custom domain; `restrict_status_page_host` keeps those
-            // hosts to their status page.
+            // hosts to their status page. Trust every proxy so `X-Forwarded-Host` is visible in
+            // production behind Railway / load balancers.
             middleware.trust_hosts(["*"]);
+            middleware.trust_proxies(["*"]);
             middleware.append(restrict_status_page_host);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));

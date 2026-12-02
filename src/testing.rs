@@ -18,6 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             ("CACHE_STORE", "memory"),
             ("FEATURE_STORE", "memory"),
             ("INERTIA_SSR", "false"),
+            ("INTERFACE_AUTH", "none"),
             ("MAIL_MAILER", "log"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),

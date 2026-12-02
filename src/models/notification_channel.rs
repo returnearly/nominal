@@ -53,4 +53,41 @@ impl NotificationChannel {
             value => Some(value.to_string()),
         }
     }
+
+    /// A short, non-secret summary of where this channel delivers, matching PHP's
+    /// `NotificationChannelConfig::destination`.
+    pub fn destination(&self) -> Option<String> {
+        match self.channel_type {
+            NotificationChannelType::Mail => {
+                let to = self.config_string(&["to"])?;
+                match self.config_string(&["host"]) {
+                    Some(host) => Some(format!("{to} via {host}")),
+                    None => Some(to),
+                }
+            }
+            NotificationChannelType::Pagerduty => self
+                .config_string(&["routing_key", "integration_key"])
+                .map(|_| "Routing key configured".into()),
+            NotificationChannelType::Browser => {
+                if self.config_string(&["vapid_public_key"]).is_some() {
+                    Some("Browser push".into())
+                } else {
+                    None
+                }
+            }
+            NotificationChannelType::Slack
+            | NotificationChannelType::MicrosoftTeams
+            | NotificationChannelType::Discord
+            | NotificationChannelType::Webhook => {
+                let url = self.config_string(&["webhook_url", "url"])?;
+                Some(url_host(&url).unwrap_or(url))
+            }
+        }
+    }
+}
+
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next()?.trim();
+    (!host.is_empty()).then(|| host.to_string())
 }

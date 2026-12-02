@@ -12,6 +12,7 @@ mod compute_monitor_uptime;
 mod compute_uptime_report;
 mod create_api_token;
 mod dispatch_checks;
+mod interface_auth;
 mod evaluate_alerting;
 mod evaluate_check_conditions;
 mod lookup_domain_expiration;
@@ -49,6 +50,7 @@ pub use compute_monitor_uptime::{MonitorUptime, compute_monitor_uptime, compute_
 pub use compute_uptime_report::compute_uptime_report;
 pub use create_api_token::create_api_token;
 pub use dispatch_checks::{dispatch_due_checks, dispatch_monitor_check};
+pub use interface_auth::{ensure_anonymous_operator, provision_cloudflare_user};
 pub use evaluate_alerting::{alert_kind, evaluate_alerting};
 pub use evaluate_check_conditions::{EvaluateCheckConditions, Evaluation};
 pub use lookup_domain_expiration::{LookupDomainExpiration, detect_domain_expiration_condition};

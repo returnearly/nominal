@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-. /var/www/html/deploy/railway/wait-for-database.sh
+cd "${APP_BASE_PATH:-/app}"
+. ./deploy/railway/wait-for-database.sh
 wait_for_probes
 
-exec php artisan schedule:work
+exec nominal schedule:work

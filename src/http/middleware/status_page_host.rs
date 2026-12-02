@@ -39,18 +39,20 @@ async fn is_status_page_host(request: &Request) -> laravel::Result<bool> {
 fn hosts(request: &Request) -> Vec<String> {
     let mut hosts = vec![request.host()];
 
-    for header in ["host", "x-forwarded-host"] {
-        let Some(value) = request.header(header) else {
-            continue;
-        };
+    for name in ["host", "x-forwarded-host"] {
+        for value in request.headers().get_all(name) {
+            let Ok(value) = value.to_str() else {
+                continue;
+            };
 
-        hosts.extend(
-            value
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-                .map(String::from),
-        );
+            hosts.extend(
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(String::from),
+            );
+        }
     }
 
     hosts

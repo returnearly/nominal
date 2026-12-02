@@ -1,69 +1,87 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS assets
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS assets
 
 WORKDIR /app
 
-COPY package.json package-lock.json .npmrc ./
+COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY vite.config.js ./
+COPY vite.config.ts tsconfig.json ./
 COPY resources ./resources
+COPY public ./public
 
-RUN mkdir -p public && npm run build
+RUN npm run build
 
-FROM serversideup/php:8.5-frankenphp AS php-base
+FROM --platform=$BUILDPLATFORM rust:1.100-bookworm AS builder
 
-USER root
-RUN install-php-extensions intl pdo_mysql pdo_pgsql redis \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends iputils-ping \
-    && apt-get clean \
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-USER www-data
-WORKDIR /var/www/html
+COPY Cargo.toml Cargo.lock rustfmt.toml build.rs ./
+COPY .cargo ./.cargo
+COPY src ./src
+COPY database ./database
+COPY graphql ./graphql
+COPY resources ./resources
+COPY public ./public
 
-ENV PHP_OPCACHE_ENABLE=1 \
-    OCTANE_SERVER=frankenphp \
+COPY --from=assets /app/public/build ./public/build
+
+ENV CARGO_BUILD_BUILD_DIR=/app/target
+RUN cargo build --release \
+    && test -x /app/target/release/nominal
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        iputils-ping \
+        libssl3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --uid 10001 --shell /usr/sbin/nologin nominal
+
+WORKDIR /app
+
+COPY --from=builder /app/target/release/nominal /usr/local/bin/nominal
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/resources/views ./resources/views
+COPY deploy ./deploy
+
+RUN chmod +x /usr/local/bin/nominal deploy/railway/*.sh \
+    && mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs database \
+    && chown -R nominal:nominal /app
+
+USER nominal
+
+ENV APP_ENV=production \
+    APP_DEBUG=false \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8080 \
     HEALTHCHECK_PATH=/up \
-    COMPOSER_IPRESOLVE=4 \
-    COMPOSER_MAX_PARALLEL_HTTP=6
+    APP_BASE_PATH=/app
 
-CMD ["php", "artisan", "octane:start", "--server=frankenphp", "--host=0.0.0.0", "--port=8080", "--admin-port=2019"]
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD ["healthcheck-octane"]
-EXPOSE 8080 8443
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${SERVER_PORT}${HEALTHCHECK_PATH}" >/dev/null || exit 1
 
-FROM php-base AS app
+CMD ["nominal"]
 
-COPY --chown=www-data:www-data composer.json composer.lock ./
-# Railway's Dockerfile builder rejects BuildKit secret mounts.
-RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
-    || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
-    || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader
+FROM runtime AS development
 
-COPY --chown=www-data:www-data . /var/www/html
+ENV APP_ENV=local \
+    APP_DEBUG=true
 
-RUN composer dump-autoload --optimize --no-dev \
-    && mkdir -p bootstrap/cache \
-        storage/framework/cache \
-        storage/framework/sessions \
-        storage/framework/views \
-        storage/logs
+FROM runtime AS production
 
-FROM app AS development
-
-ENV PHP_OPCACHE_VALIDATE_TIMESTAMPS=1 \
-    PHP_OPCACHE_REVALIDATE_FREQ=0
-
-FROM app AS production
-
-COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/public/build
-
-ENV PHP_OPCACHE_VALIDATE_TIMESTAMPS=0 \
-    PHP_OPCACHE_REVALIDATE_FREQ=0 \
-    LOG_CHANNEL=stderr
+ENV LOG_CHANNEL=stderr
 
 # One image runs the web, worker, scheduler, and Reverb processes.
-# NOMINAL_PROCESS selects which serversideup healthcheck to run.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 CMD ["sh", "/var/www/html/deploy/railway/healthcheck.sh"]
+# NOMINAL_PROCESS selects which health check path to use.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 \
+    CMD ["sh", "/app/deploy/railway/healthcheck.sh"]
