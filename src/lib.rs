@@ -1,5 +1,6 @@
 pub mod actions;
 mod app;
+pub mod badges;
 pub mod checking;
 pub mod conditions;
 pub mod config;
@@ -11,6 +12,7 @@ pub mod http;
 pub mod jobs;
 pub mod listeners;
 pub mod mail;
+pub mod metrics;
 pub mod models;
 pub mod notifications;
 pub mod reports;

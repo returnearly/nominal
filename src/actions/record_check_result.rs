@@ -6,7 +6,8 @@ use super::evaluate_alerting;
 use crate::checking::ProbeResult;
 use crate::enums::MonitorStatus;
 use crate::events::{CheckCompleted, MonitorStatusUpdated};
-use crate::models::{CheckResult, Monitor};
+use crate::metrics;
+use crate::models::{CheckResult, Monitor, Probe};
 
 /// Stores a check's result, moves the monitor's status and counters, tells the dashboard, and
 /// decides whether any notification channel should hear about it.
@@ -63,10 +64,23 @@ pub async fn record_check_result(
     }
 
     broadcast(monitor, &check_result, status_changed.then_some(previous_status)).await;
+    record_metrics(monitor, probe_id, result).await;
 
     evaluate_alerting(monitor, result).await?;
 
     Ok(check_result)
+}
+
+/// Metrics are best-effort: a cache outage mustn't lose the result or skip alerting.
+async fn record_metrics(monitor: &Monitor, probe_id: Option<Uuid>, result: &ProbeResult) {
+    let probe = match probe_id {
+        Some(id) => Probe::find(id).await.ok().flatten(),
+        None => None,
+    };
+
+    if let Err(error) = metrics::record(monitor, probe.as_ref(), result).await {
+        laravel::report(error);
+    }
 }
 
 /// A broadcast that fails, say because Reverb is down, mustn't lose the result or skip alerting.
