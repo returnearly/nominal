@@ -8,10 +8,16 @@ mod check_tcp;
 mod check_tls;
 mod check_udp;
 mod check_websocket;
+mod dispatch_checks;
 mod evaluate_alerting;
 mod evaluate_check_conditions;
 mod lookup_domain_expiration;
+mod maintenance_windows;
+mod pause_monitor;
+mod prune_check_results;
+mod receive_heartbeat;
 mod record_check_result;
+mod rollup_check_aggregates;
 
 use std::time::Duration;
 
@@ -29,10 +35,19 @@ pub use check_tcp::CheckTcp;
 pub use check_tls::CheckTls;
 pub use check_udp::CheckUdp;
 pub use check_websocket::CheckWebSocket;
+pub use dispatch_checks::{dispatch_due_checks, dispatch_monitor_check};
 pub use evaluate_alerting::{alert_kind, evaluate_alerting};
 pub use evaluate_check_conditions::{EvaluateCheckConditions, Evaluation};
 pub use lookup_domain_expiration::{LookupDomainExpiration, detect_domain_expiration_condition};
+pub use maintenance_windows::{
+    MaintenanceWindowInput, cancel_maintenance_window, end_maintenance_window, end_monitor_maintenance,
+    save_maintenance_window, start_monitor_maintenance,
+};
+pub use pause_monitor::{pause_monitor, resume_monitor};
+pub use prune_check_results::prune_check_results;
+pub use receive_heartbeat::receive_heartbeat;
 pub use record_check_result::record_check_result;
+pub use rollup_check_aggregates::rollup_check_aggregates;
 
 /// The monitor's timeout; PHP stream timeouts of zero still wait briefly, so never go below a second.
 pub(crate) fn timeout(monitor: &Monitor) -> Duration {
