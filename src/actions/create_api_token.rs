@@ -1,10 +1,6 @@
 use laravel::db::{self, values};
-use sha2::{Digest, Sha256};
 
-use crate::models::User;
-
-/// The morph type Laravel's PHP app stored for users, which Sanctum matches tokens against.
-const USER_MORPH_TYPE: &str = "App\\Models\\User";
+use crate::models::{PersonalAccessToken, User};
 
 /// Issues a Sanctum-compatible personal access token with every ability, and returns the
 /// `{id}|{token}` value the client sends, which is shown only once.
@@ -16,10 +12,10 @@ pub async fn create_api_token(user: &User, name: &str) -> laravel::Result<String
     let id: i64 = db::table("personal_access_tokens")
         .insert_get_id(
             values! {
-                tokenable_type: USER_MORPH_TYPE,
+                tokenable_type: PersonalAccessToken::USER_TYPE,
                 tokenable_id: user.id,
                 name: name,
-                token: hex::encode(Sha256::digest(plain.as_bytes())),
+                token: PersonalAccessToken::hash(&plain),
                 abilities: r#"["*"]"#,
                 created_at: now,
                 updated_at: now,
