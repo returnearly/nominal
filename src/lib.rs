@@ -1,4 +1,5 @@
 mod app;
+pub mod checking;
 pub mod conditions;
 pub mod config;
 mod console;
