@@ -12,6 +12,7 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use ReturnEarly\CloudflareZeroTrust\Http\Middleware\AuthenticateCloudflareAccess;
+use Sentry\Laravel\Integration;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -53,4 +54,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->is('embed/*') || $request->is('graphql') || $request->expectsJson(),
         );
+
+        if (! empty(config('sentry.dsn'))) {
+            Integration::handles($exceptions);
+        }
     })->create();
