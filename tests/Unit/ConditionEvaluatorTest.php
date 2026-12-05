@@ -76,6 +76,21 @@ it('matches a substring in the raw HTTP body', function () {
         ->and(evaluate('[BODY] == pat(*missing*)', $json))->toBeFalse();
 });
 
+it('matches pat() when the body is longer than fnmatch allows', function () {
+    $body = str_repeat('x', 5000).'Welcome CAFÉ'.str_repeat('y', 800);
+    $context = httpContext(['body' => $body]);
+
+    expect(strlen($body))->toBeGreaterThan(4096)
+        ->and(evaluate('[BODY] == pat(*Welcome*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(*welcome*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(*W?lcome*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(*café*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(*goodbye*)', $context))->toBeFalse()
+        ->and(evaluate('[BODY] != pat(*goodbye*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(xxx*)', $context))->toBeTrue()
+        ->and(evaluate('[BODY] == pat(*yyy)', $context))->toBeTrue();
+});
+
 it('evaluates redirect URLs and wildcard prefixes', function () {
     $context = httpContext(['redirectUrl' => 'https://example.com/app/home']);
 
