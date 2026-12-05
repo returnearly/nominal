@@ -206,6 +206,16 @@ Each probe has a queue such as `checks.us-east`. Workers set `PROBE_REGION=us-ea
 
 ICMP inside Docker needs `cap_add: [NET_RAW]`. Ping falls back to TCP 443/80 when ICMP is blocked.
 
+## Error reporting
+
+[Sentry](https://docs.sentry.io/platforms/php/guides/laravel/) reports unhandled exceptions from the web app, queue workers, scheduler, and Reverb process when `SENTRY_LARAVEL_DSN` is set. Leave it unset and Sentry stays off, including in local development and tests.
+
+```env
+SENTRY_LARAVEL_DSN=https://<key>@o<orgId>.ingest.sentry.io/<projectId>
+```
+
+Tracing stays off until `SENTRY_TRACES_SAMPLE_RATE` is set. `SENTRY_SEND_DEFAULT_PII` defaults to false.
+
 ## Docker
 
 App container is `serversideup/php:8.5-frankenphp` running Laravel Octane (`octane:start --server=frankenphp`) with OPcache on. Compose (development) adds `--watch` plus `opcache.validate_timestamps` so PHP/config changes reload without rebuilding. Production image leaves timestamps off and omits `--watch`.
