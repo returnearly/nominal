@@ -609,6 +609,7 @@ type Mutation @guard(with: ["sanctum"]) {
     endMonitorMaintenance(monitorId: ID!): Monitor!
     pauseMonitor(monitorId: ID!): Monitor!
     resumeMonitor(monitorId: ID!): Monitor!
+    clearMonitorStatistics(monitorId: ID!): Monitor!
     createScheduledReport(input: CreateScheduledReportInput!): ScheduledReport!
     updateScheduledReport(id: ID!, input: UpdateScheduledReportInput!): ScheduledReport!
     deleteScheduledReport(id: ID!): Boolean!

@@ -725,11 +725,13 @@ it('shows embeddable badge urls on the monitor view', function () {
     $user = User::factory()->create();
     $monitor = Monitor::factory()->create(['status' => MonitorStatus::Up]);
 
+    $version = $monitor->updated_at?->getTimestamp();
+
     Livewire::actingAs($user)
         ->test(MonitorHistoryWidget::class, ['record' => $monitor])
-        ->assertSee($monitor->statusBadgeSvgUrl())
-        ->assertSee($monitor->uptimeBadgeSvgUrl())
-        ->assertSee($monitor->latencyBadgeSvgUrl())
+        ->assertSee($monitor->statusBadgeSvgUrl().'?v='.$version, escape: false)
+        ->assertSee($monitor->uptimeBadgeSvgUrl().'?v='.$version, escape: false)
+        ->assertSee($monitor->latencyBadgeSvgUrl().'?v='.$version, escape: false)
         ->assertSee('Copy markdown');
 });
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Monitors\Pages;
 
+use App\Actions\ClearMonitorStatistics;
 use App\Actions\DispatchMonitorCheck;
 use App\Actions\EndMonitorMaintenance;
 use App\Actions\PauseMonitor;
@@ -15,6 +16,7 @@ use App\Filament\Resources\Monitors\MonitorResource;
 use App\Filament\Widgets\MonitorHistoryWidget;
 use App\Models\Monitor;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Textarea;
@@ -70,43 +72,71 @@ final class ViewMonitor extends ViewRecord
                         ->title('Monitor resumed')
                         ->send();
                 }),
-            Action::make('startMaintenance')
-                ->label('Start maintenance')
-                ->icon(Heroicon::OutlinedWrenchScrewdriver)
-                ->visible(fn (): bool => ! $this->monitor()->hasDirectMaintenance())
-                ->schema([
-                    TextInput::make('title')->required()->maxLength(255)->default('Maintenance'),
-                    Textarea::make('message')->rows(3),
-                    DateTimePicker::make('ends_at')
-                        ->label('Ends at')
-                        ->seconds(false)
-                        ->helperText('Leave empty to keep maintenance on until you end it.'),
-                ])
-                ->action(function (array $data): void {
-                    StartMonitorMaintenance::make()->handle($this->monitor(), $data);
-                    $this->refreshRecord();
-
-                    Notification::make()
-                        ->success()
-                        ->title('Maintenance started')
-                        ->send();
-                }),
-            Action::make('endMaintenance')
-                ->label('End maintenance')
-                ->icon(Heroicon::OutlinedCheck)
-                ->visible(fn (): bool => $this->monitor()->hasDirectMaintenance())
-                ->requiresConfirmation()
-                ->action(function (): void {
-                    EndMonitorMaintenance::make()->handle($this->monitor());
-                    $this->refreshRecord();
-
-                    Notification::make()
-                        ->success()
-                        ->title('Maintenance ended')
-                        ->send();
-                }),
-            MonitorResource::duplicateAction(),
             EditAction::make(),
+            ActionGroup::make([
+                ActionGroup::make([
+                    Action::make('startMaintenance')
+                        ->label('Start maintenance')
+                        ->icon(Heroicon::OutlinedWrenchScrewdriver)
+                        ->visible(fn (): bool => ! $this->monitor()->hasDirectMaintenance())
+                        ->schema([
+                            TextInput::make('title')->required()->maxLength(255)->default('Maintenance'),
+                            Textarea::make('message')->rows(3),
+                            DateTimePicker::make('ends_at')
+                                ->label('Ends at')
+                                ->seconds(false)
+                                ->helperText('Leave empty to keep maintenance on until you end it.'),
+                        ])
+                        ->action(function (array $data): void {
+                            StartMonitorMaintenance::make()->handle($this->monitor(), $data);
+                            $this->refreshRecord();
+
+                            Notification::make()
+                                ->success()
+                                ->title('Maintenance started')
+                                ->send();
+                        }),
+                    Action::make('endMaintenance')
+                        ->label('End maintenance')
+                        ->icon(Heroicon::OutlinedCheck)
+                        ->visible(fn (): bool => $this->monitor()->hasDirectMaintenance())
+                        ->requiresConfirmation()
+                        ->action(function (): void {
+                            EndMonitorMaintenance::make()->handle($this->monitor());
+                            $this->refreshRecord();
+
+                            Notification::make()
+                                ->success()
+                                ->title('Maintenance ended')
+                                ->send();
+                        }),
+                    MonitorResource::duplicateAction(),
+                ])->dropdown(false),
+                ActionGroup::make([
+                    Action::make('clearStatistics')
+                        ->label('Clear statistics')
+                        ->icon(Heroicon::OutlinedTrash)
+                        ->color('danger')
+                        ->requiresConfirmation()
+                        ->modalHeading('Clear statistics?')
+                        ->modalDescription('This permanently deletes this monitor\'s check history and resets its uptime. The monitor and its settings stay.')
+                        ->modalSubmitActionLabel('Clear statistics')
+                        ->action(function (): void {
+                            ClearMonitorStatistics::make()->handle($this->monitor());
+                            $this->refreshRecord();
+                            $this->dispatch('monitors-updated');
+
+                            Notification::make()
+                                ->success()
+                                ->title('Statistics cleared')
+                                ->send();
+                        }),
+                ])->dropdown(false),
+            ])
+                ->label('More actions')
+                ->icon(Heroicon::OutlinedCog6Tooth)
+                ->tooltip('More actions')
+                ->color('gray'),
         ];
     }
 
