@@ -99,9 +99,9 @@
     <section class="nm-panel">
         <span class="nm-metrics-label">Badges</span>
         <div class="nm-badges">
-            <img src="{{ $record->statusBadgeSvgUrl() }}" alt="Status badge">
-            <img src="{{ $record->uptimeBadgeSvgUrl() }}" alt="Uptime badge">
-            <img src="{{ $record->latencyBadgeSvgUrl() }}" alt="Latency badge">
+            <img src="{{ $record->statusBadgeSvgUrl() }}?v={{ $record->updated_at?->getTimestamp() }}" alt="Status badge">
+            <img src="{{ $record->uptimeBadgeSvgUrl() }}?v={{ $record->updated_at?->getTimestamp() }}" alt="Uptime badge">
+            <img src="{{ $record->latencyBadgeSvgUrl() }}?v={{ $record->updated_at?->getTimestamp() }}" alt="Latency badge">
             <button
                 type="button"
                 class="nm-copy-url-button"
