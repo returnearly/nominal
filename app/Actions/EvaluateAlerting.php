@@ -41,7 +41,7 @@ final readonly class EvaluateAlerting implements ActionsPatternInterface
                 continue;
             }
 
-            $channel->notify(new MonitorAlert($monitor, $result, $kind));
+            $channel->notify(new MonitorAlert($monitor, $result, $kind, $this->outageSeconds($kind, $pivot)));
             $this->mark($monitor, $channel, $pivot, triggered: $kind !== AlertKind::Recovered, notified: true);
         }
     }
@@ -77,6 +77,15 @@ final readonly class EvaluateAlerting implements ActionsPatternInterface
         }
 
         return AlertKind::Recovered;
+    }
+
+    private function outageSeconds(AlertKind $kind, MonitorNotificationChannel $pivot): ?int
+    {
+        if ($kind !== AlertKind::Recovered || $pivot->triggered_at === null) {
+            return null;
+        }
+
+        return max(0, now()->getTimestamp() - $pivot->triggered_at->getTimestamp());
     }
 
     private function openLongEnough(MonitorNotificationChannel $pivot, NotificationChannel $channel): bool
