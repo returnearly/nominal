@@ -176,7 +176,7 @@ enum NotificationChannelType: string implements HasColor, HasLabel
                     label: 'Endpoint URL',
                     kind: 'url',
                     placeholder: 'https://example.com/hooks/nominal',
-                    helperText: 'Nominal POSTs JSON with event, headline, monitor, and result.',
+                    helperText: 'Nominal POSTs JSON with event, headline, monitor, and result. A recovery includes downtime_seconds.',
                     aliases: ['webhook_url'],
                     maxLength: 2048,
                 ),

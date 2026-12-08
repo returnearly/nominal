@@ -21,6 +21,7 @@ final class MonitorAlert extends Notification implements NotificationChannelMess
         public Monitor $monitor,
         public ProbeResult $result,
         public AlertKind $kind,
+        public ?int $downtimeSeconds = null,
     ) {}
 
     /**
@@ -41,6 +42,7 @@ final class MonitorAlert extends Notification implements NotificationChannelMess
             ->line('Monitor: '.$this->monitor->name)
             ->line('Target: '.$this->monitor->target)
             ->line('Status: '.$this->monitor->status->value)
+            ->when($this->downtimeLabel() !== null, fn (MailMessage $mail): MailMessage => $mail->line('Down for: '.$this->downtimeLabel()))
             ->when($this->monitor->tags !== [], fn (MailMessage $mail): MailMessage => $mail->line('Tags: '.implode(', ', $this->monitor->tags)))
             ->when($this->monitor->description, fn (MailMessage $mail): MailMessage => $mail->line($this->monitor->description))
             ->when($this->result->message, fn (MailMessage $mail): MailMessage => $mail->line('Detail: '.$this->result->message));
@@ -55,26 +57,35 @@ final class MonitorAlert extends Notification implements NotificationChannelMess
      */
     public function toWebhook(): array
     {
-        return [
+        $payload = [
             'event' => $this->kind->value,
             'headline' => $this->headline(),
-            'monitor' => [
-                'id' => $this->monitor->id,
-                'name' => $this->monitor->name,
-                'description' => $this->monitor->description,
-                'tags' => $this->monitor->tags,
-                'type' => $this->monitor->type->value,
-                'target' => $this->monitor->target,
-                'status' => $this->monitor->status->value,
-            ],
-            'result' => [
-                'success' => $this->result->success,
-                'latency_ms' => $this->result->latencyMs,
-                'http_status' => $this->result->httpStatus,
-                'ip' => $this->result->resolvedIp,
-                'message' => $this->result->message,
-            ],
         ];
+
+        $downtime = $this->reportedDowntimeSeconds();
+
+        if ($downtime !== null) {
+            $payload['downtime_seconds'] = $downtime;
+        }
+
+        $payload['monitor'] = [
+            'id' => $this->monitor->id,
+            'name' => $this->monitor->name,
+            'description' => $this->monitor->description,
+            'tags' => $this->monitor->tags,
+            'type' => $this->monitor->type->value,
+            'target' => $this->monitor->target,
+            'status' => $this->monitor->status->value,
+        ];
+        $payload['result'] = [
+            'success' => $this->result->success,
+            'latency_ms' => $this->result->latencyMs,
+            'http_status' => $this->result->httpStatus,
+            'ip' => $this->result->resolvedIp,
+            'message' => $this->result->message,
+        ];
+
+        return $payload;
     }
 
     /**
@@ -114,6 +125,12 @@ final class MonitorAlert extends Notification implements NotificationChannelMess
             $details['description'] = $this->monitor->description;
         }
 
+        $downtime = $this->downtimeLabel();
+
+        if ($downtime !== null) {
+            $details['downtime'] = $downtime;
+        }
+
         $url = MonitorResource::getUrl('view', ['record' => $this->monitor]);
 
         return PagerDutyEvent::make(
@@ -150,8 +167,70 @@ final class MonitorAlert extends Notification implements NotificationChannelMess
     {
         return match ($this->kind) {
             AlertKind::Down => 'Nominal: monitor is down',
-            AlertKind::Recovered => 'Nominal: monitor recovered',
+            AlertKind::Recovered => $this->recoveredHeadline(),
             AlertKind::Reminder => 'Nominal: monitor is still down',
         };
+    }
+
+    private function recoveredHeadline(): string
+    {
+        $downtime = $this->downtimeLabel();
+
+        if ($downtime === null) {
+            return 'Nominal: monitor recovered';
+        }
+
+        return 'Nominal: monitor recovered after '.$downtime;
+    }
+
+    private function downtimeLabel(): ?string
+    {
+        $seconds = $this->reportedDowntimeSeconds();
+
+        if ($seconds === null) {
+            return null;
+        }
+
+        return self::formatDuration($seconds);
+    }
+
+    private function reportedDowntimeSeconds(): ?int
+    {
+        if ($this->kind !== AlertKind::Recovered || $this->downtimeSeconds === null) {
+            return null;
+        }
+
+        return max(0, $this->downtimeSeconds);
+    }
+
+    private static function formatDuration(int $seconds): string
+    {
+        if ($seconds < 60) {
+            return $seconds.'s';
+        }
+
+        $days = intdiv($seconds, 86_400);
+        $hours = intdiv($seconds % 86_400, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+        $remaining = $seconds % 60;
+        $parts = [];
+
+        if ($days > 0) {
+            $parts[] = $days.'d';
+        }
+
+        if ($hours > 0) {
+            $parts[] = $hours.'h';
+        }
+
+        if ($minutes > 0) {
+            $parts[] = $minutes.'m';
+        }
+
+        if ($remaining > 0 && $days === 0 && $hours === 0) {
+            $parts[] = $remaining.'s';
+        }
+
+        return implode(' ', $parts);
     }
 }
