@@ -2743,16 +2743,16 @@
         },
         {
             "name": "laravel/framework",
-            "version": "v13.48.0",
+            "version": "v13.49.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/laravel/framework.git",
-                "reference": "f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f"
+                "reference": "c784622ee7ca60c909fe97bd02acbd26bc1df6ac"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/laravel/framework/zipball/f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f",
-                "reference": "f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f",
+                "url": "https://api.github.com/repos/laravel/framework/zipball/c784622ee7ca60c909fe97bd02acbd26bc1df6ac",
+                "reference": "c784622ee7ca60c909fe97bd02acbd26bc1df6ac",
                 "shasum": ""
             },
             "require": {
@@ -2972,7 +2972,7 @@
                 "issues": "https://github.com/laravel/framework/issues",
                 "source": "https://github.com/laravel/framework"
             },
-            "time": "2026-12-16T15:02:24+00:00"
+            "time": "2026-12-22T15:23:42+00:00"
         },
         {
             "name": "laravel/octane",
@@ -4866,16 +4866,16 @@
         },
         {
             "name": "nuwave/lighthouse",
-            "version": "v6.77.1",
+            "version": "v6.79.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nuwave/lighthouse.git",
-                "reference": "66fcd2d85abd64891ffed227ab884c2ce174ed7f"
+                "reference": "0f93c06315d3f3fc264c2076721ef194e270b572"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nuwave/lighthouse/zipball/66fcd2d85abd64891ffed227ab884c2ce174ed7f",
-                "reference": "66fcd2d85abd64891ffed227ab884c2ce174ed7f",
+                "url": "https://api.github.com/repos/nuwave/lighthouse/zipball/0f93c06315d3f3fc264c2076721ef194e270b572",
+                "reference": "0f93c06315d3f3fc264c2076721ef194e270b572",
                 "shasum": ""
             },
             "require": {
@@ -4912,7 +4912,7 @@
                 "mll-lab/php-cs-fixer-config": "^5",
                 "mockery/mockery": "^1.5",
                 "nesbot/carbon": "^2.62.1 || ^3.8.4",
-                "orchestra/testbench": "^7.50 || ^8.32 || ^9.10 || ^10.1 || ^11",
+                "orchestra/testbench": "^7.60 || ^8.41 || ^9.20 || ^10.14 || ^11.4",
                 "phpstan/extension-installer": "^1",
                 "phpstan/phpstan": "^1.12.18 || ^2",
                 "phpstan/phpstan-mockery": "^1.1.3 || ^2",
@@ -4991,7 +4991,7 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-01T15:59:09+00:00"
+            "time": "2026-12-16T17:16:58+00:00"
         },
         {
             "name": "nyholm/psr7",
@@ -11446,16 +11446,16 @@
         },
         {
             "name": "webonyx/graphql-php",
-            "version": "v15.52.4",
+            "version": "v15.54.6",
             "source": {
                 "type": "git",
                 "url": "https://github.com/webonyx/graphql-php.git",
-                "reference": "2e1ec29d8329ea5fb1891f1d89dabc3e59519501"
+                "reference": "870d7bc33ddcf11f1bd91d1a45a5548fa5f2b86b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/2e1ec29d8329ea5fb1891f1d89dabc3e59519501",
-                "reference": "2e1ec29d8329ea5fb1891f1d89dabc3e59519501",
+                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/870d7bc33ddcf11f1bd91d1a45a5548fa5f2b86b",
+                "reference": "870d7bc33ddcf11f1bd91d1a45a5548fa5f2b86b",
                 "shasum": ""
             },
             "require": {
@@ -11470,9 +11470,9 @@
                 "ergebnis/composer-normalize": "^2.28",
                 "nyholm/psr7": "^1.5",
                 "phpstan/extension-installer": "^1.1",
-                "phpstan/phpstan": "2.3.7",
-                "phpstan/phpstan-phpunit": "2.1.5",
-                "phpstan/phpstan-strict-rules": "2.1.2",
+                "phpstan/phpstan": "2.4.0",
+                "phpstan/phpstan-phpunit": "2.1.10",
+                "phpstan/phpstan-strict-rules": "2.1.3",
                 "phpunit/phpunit": "^9.5 || ^10.5.21 || ^11",
                 "psr/http-message": "^1 || ^2",
                 "react/http": "^1.6",
@@ -11508,7 +11508,7 @@
             ],
             "support": {
                 "issues": "https://github.com/webonyx/graphql-php/issues",
-                "source": "https://github.com/webonyx/graphql-php/tree/v15.52.4"
+                "source": "https://github.com/webonyx/graphql-php/tree/v15.54.6"
             },
             "funding": [
                 {
@@ -11520,7 +11520,7 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2026-12-08T14:42:37+00:00"
+            "time": "2026-12-17T13:33:59+00:00"
         }
     ],
     "packages-dev": [
