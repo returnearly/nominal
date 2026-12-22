@@ -11,7 +11,7 @@
         "@tailwindcss/vite": "^4.3.5",
         "concurrently": "^10.1.0",
         "laravel-vite-plugin": "^3.2",
-        "railway": "^3.22.0",
+        "railway": "^3.26.0",
         "tailwindcss": "^4.3.5",
         "vite": "^8.4.2"
     },
