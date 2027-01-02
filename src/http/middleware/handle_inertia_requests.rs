@@ -1,40 +1,82 @@
+use laravel::config::broadcasting::ConnectionConfig;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
+use serde::Serialize;
 
 use crate::config::Nominal;
-use crate::enums::InterfaceAuth;
+use crate::config::services::ReverbClient;
 use crate::http::handlers::admin::SharedUser;
 use crate::models::User;
 
 pub struct HandleInertiaRequests;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Auth {
+    user: Option<SharedUser>,
+    interface_auth: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Instance {
+    api_managed: bool,
+    probe_region: String,
+    reverb: Option<Reverb>,
+}
+
+#[derive(Serialize)]
+struct Reverb {
+    key: String,
+    host: String,
+    port: u16,
+    scheme: String,
+}
+
+impl Reverb {
+    fn current() -> Option<Self> {
+        let config = laravel::config();
+        let ConnectionConfig::Reverb(reverb) = config.broadcasting.connections.get(&config.broadcasting.default)?
+        else {
+            return None;
+        };
+        let endpoint = url::Url::parse(&reverb.endpoint).ok()?;
+        let client = config.section::<ReverbClient>();
+        let scheme = client.scheme.clone().unwrap_or_else(|| endpoint.scheme().to_string());
+
+        Some(Self {
+            key: reverb.key.clone(),
+            host: client.host.clone().or_else(|| endpoint.host_str().map(String::from))?,
+            port: client
+                .port
+                .or_else(|| {
+                    client
+                        .scheme
+                        .as_ref()
+                        .map(|scheme| if scheme == "https" { 443 } else { 80 })
+                })
+                .or_else(|| endpoint.port_or_known_default())?,
+            scheme,
+        })
+    }
+}
+
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        let config = laravel::config().section::<Nominal>().clone();
+        let config = laravel::config();
+        let nominal = config.section::<Nominal>();
         let user = request.user::<User>().await?;
-        let status = request
-            .session()
-            .ok()
-            .and_then(|session| session.get::<String>("status"));
 
         Ok(props! {
-            name => laravel::config().app.name.clone(),
-            status => status.clone(),
-            auth => serde_json::json!({
-                "user": user.as_ref().map(SharedUser::from),
-                "interfaceAuth": config.interface_auth.as_str(),
-            }),
-            nominal => serde_json::json!({
-                "apiManaged": config.api_managed,
-                "probeRegion": config.probe_region,
-            }),
-            flash => serde_json::json!({
-                "toast": status,
-            }),
-            interfaceAuth => match config.interface_auth {
-                InterfaceAuth::None => "none",
-                InterfaceAuth::Login => "login",
-                InterfaceAuth::Cloudflare => "cloudflare",
+            name => config.app.name.clone(),
+            auth => Auth {
+                user: user.as_ref().map(SharedUser::from),
+                interface_auth: nominal.interface_auth.as_str(),
+            },
+            nominal => Instance {
+                api_managed: nominal.api_managed,
+                probe_region: nominal.probe_region.clone(),
+                reverb: Reverb::current(),
             },
         })
     }

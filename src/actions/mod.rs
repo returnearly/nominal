@@ -1,3 +1,4 @@
+mod admin;
 mod check_database;
 mod check_dns;
 mod check_heartbeat;
@@ -36,6 +37,10 @@ use crate::checking::{ProbeResult, SocketOutcome};
 use crate::conditions::CheckContext;
 use crate::models::Monitor;
 
+pub use admin::{
+    PushDeviceInput, TrendPoint, apply_probe_to_monitors, load_latency_trend, regenerate_browser_channel_keys,
+    subscribe_push_device, test_notification_channel, unsubscribe_push_device,
+};
 pub use check_database::CheckDatabase;
 pub use check_dns::CheckDns;
 pub use check_heartbeat::CheckHeartbeat;

@@ -1,30 +1,23 @@
 import '../css/app.css';
 
 import { createInertiaApp, router } from '@inertiajs/react';
-import { echo } from '@inertiajs/react/echo';
-import { configureEcho } from '@laravel/echo-react';
 
-const reverbKey = import.meta.env.VITE_REVERB_APP_KEY;
+import { liveTransport } from './lib/live';
+import type { ReverbConfig } from './types';
 
-if (reverbKey) {
-    configureEcho({
-        broadcaster: 'reverb',
-        key: reverbKey,
-        wsHost: import.meta.env.VITE_REVERB_HOST,
-        wsPort: Number(import.meta.env.VITE_REVERB_PORT ?? 80),
-        wssPort: Number(import.meta.env.VITE_REVERB_PORT ?? 443),
-        forceTLS: (import.meta.env.VITE_REVERB_SCHEME ?? 'https') === 'https',
-        enabledTransports: ['ws', 'wss'],
-        namespace: false,
-    });
-}
+let reverb: ReverbConfig | null = null;
 
 void createInertiaApp({
     serverHead: true,
+    title: (title) => (title ? `${title} · Nominal` : 'Nominal'),
     progress: {
         color: '#5ADEB7',
     },
-    ...(reverbKey ? { live: echo() } : {}),
+    live: liveTransport(() => reverb),
+    withApp(app, { page }) {
+        reverb = page.props.nominal?.reverb ?? null;
+        return app;
+    },
 });
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {

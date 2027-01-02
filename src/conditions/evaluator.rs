@@ -121,6 +121,11 @@ impl ConditionEvaluator {
     }
 }
 
+/// Splits an expression into its left side, comparator, and right side.
+pub fn split_expression(expression: &str) -> Result<(&str, &'static str, &str), ConditionError> {
+    split(expression)
+}
+
 fn split(expression: &str) -> Result<(&str, &'static str, &str), ConditionError> {
     let bytes = expression.as_bytes();
     let mut depth = 0i32;

@@ -15,7 +15,8 @@ pub struct StatusPageListingInput {
     pub public_name: Option<String>,
 }
 
-/// The fields to change on a status page. `None` keeps the current value.
+/// The fields to change on a status page. `None` keeps the current value, and a blank optional
+/// text field clears it.
 #[derive(Debug, Clone, Default)]
 pub struct StatusPageInput {
     pub name: Option<String>,
@@ -40,7 +41,10 @@ pub struct StatusPageInput {
 
 pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) -> laravel::Result<StatusPage> {
     let existing = page.as_ref();
-    let keep = |value: Option<String>, current: Option<&Option<String>>| value.or_else(|| current.cloned().flatten());
+    let keep = |value: Option<String>, current: Option<&Option<String>>| match value {
+        Some(value) => Some(value).filter(|value| !value.trim().is_empty()),
+        None => current.cloned().flatten(),
+    };
 
     let Some(name) = input.name.or(existing.map(|page| page.name.clone())) else {
         return Err(InvalidInput::new().with("name", "The name field is required.").into());
@@ -196,7 +200,14 @@ pub async fn save_incident(input: IncidentInput, incident: Option<Incident>) -> 
 
     let mut incident = match incident {
         Some(mut incident) => {
+            let status_page_id = input.status_page_id.unwrap_or(incident.status_page_id);
+
+            if status_page_id != incident.status_page_id && StatusPage::find(status_page_id).await?.is_none() {
+                return Err(model_not_found("StatusPage", status_page_id));
+            }
+
             update!(incident {
+                status_page_id,
                 title,
                 status,
                 impact,

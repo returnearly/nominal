@@ -1,44 +1,73 @@
-import { Head, Link } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 
-import AdminLayout from '../../layouts/AdminLayout';
-import type { StatusPageRow } from '../../types';
+import { Badge, DeleteAction, Pagination, RowActions, Table, Time } from '@/components/ui';
+import AdminLayout from '@/layouts/AdminLayout';
+import type { Paginated } from '@/types';
 
-export default function Index({ pages }: { pages: StatusPageRow[] }) {
+type Row = {
+    id: string;
+    name: string;
+    slug: string;
+    path: string;
+    published: boolean;
+    protected: boolean;
+    custom_domain: string | null;
+    monitor_count: number;
+    updated_at: string;
+};
+
+export default function Index({ pages }: { pages: Paginated<Row> }) {
     return (
-        <AdminLayout title="Status Pages">
-            <Head title="Status Pages" />
-            <div className="nm-panel overflow-hidden rounded-xl">
-                <table className="min-w-full text-left text-sm">
-                    <thead className="text-xs uppercase tracking-wide text-nm-cream/45">
-                        <tr>
-                            <th className="px-4 py-2">Name</th>
-                            <th className="px-4 py-2">Slug</th>
-                            <th className="px-4 py-2">Published</th>
-                            <th className="px-4 py-2">Domain</th>
-                            <th className="px-4 py-2">Monitors</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {pages.map((page) => (
-                            <tr key={page.id} className="border-t border-nm-celadon/10">
-                                <td className="px-4 py-2">
-                                    <Link
-                                        className="text-nm-celadon-mid hover:underline"
-                                        href={`/status/${page.slug}`}
-                                        target="_blank"
-                                    >
-                                        {page.name}
-                                    </Link>
-                                </td>
-                                <td className="px-4 py-2 font-mono text-xs">{page.slug}</td>
-                                <td className="px-4 py-2">{page.published ? 'Yes' : 'No'}</td>
-                                <td className="px-4 py-2 font-mono text-xs">{page.custom_domain ?? '—'}</td>
-                                <td className="px-4 py-2">{page.monitor_count}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+        <AdminLayout
+            title="Status pages"
+            actions={
+                <Link href="/admin/status-pages/create" className="nm-btn nm-btn-primary">
+                    New status page
+                </Link>
+            }
+        >
+            <Table
+                columns={['Name', 'Status', 'Custom domain', 'Monitors', 'Updated', '']}
+                empty="No status pages yet."
+            >
+                {pages.data.map((page) => (
+                    <tr key={page.id}>
+                        <td>
+                            <Link href={`/admin/status-pages/${page.id}/edit`} className="nm-link">
+                                {page.name}
+                            </Link>
+                            <div className="nm-muted font-mono text-xs">{page.path}</div>
+                        </td>
+                        <td>
+                            <div className="flex gap-1.5">
+                                <Badge color={page.published ? 'success' : 'gray'}>
+                                    {page.published ? 'Published' : 'Draft'}
+                                </Badge>
+                                {page.protected && <Badge color="info">Password</Badge>}
+                            </div>
+                        </td>
+                        <td>{page.custom_domain ?? '—'}</td>
+                        <td>{page.monitor_count}</td>
+                        <td>
+                            <Time value={page.updated_at} />
+                        </td>
+                        <RowActions>
+                            {page.published && (
+                                <a
+                                    href={page.path}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="nm-btn nm-btn-ghost nm-btn-sm"
+                                >
+                                    View
+                                </a>
+                            )}
+                            <DeleteAction small href={`/admin/status-pages/${page.id}`} name={page.name} />
+                        </RowActions>
+                    </tr>
+                ))}
+            </Table>
+            <Pagination page={pages} />
         </AdminLayout>
     );
 }

@@ -1,5 +1,4 @@
 @import 'tailwindcss';
-@import url('https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700|ibm-plex-mono:400,500');
 
 @source '../js';
 
@@ -20,7 +19,9 @@
     --color-nm-celadon: #5adeb7;
     --color-nm-celadon-mid: #95e6cd;
     --color-nm-celadon-soft: #e0f8f2;
-    --color-nm-down: #e11d1d;
+    --color-nm-down: #f0524f;
+    --color-nm-amber: #f2b84b;
+    --color-nm-violet: #c4a7f5;
     --color-nm-mist: #b5c4f5;
     --color-nm-void: #030a08;
     --color-nm-forest: #0c1613;
@@ -42,8 +43,8 @@ body {
     color: var(--color-nm-cream);
     background-color: var(--color-nm-void);
     background-image:
-        linear-gradient(color-mix(in oklab, var(--color-nm-celadon) 7%, transparent) 1px, transparent 1px),
-        linear-gradient(90deg, color-mix(in oklab, var(--color-nm-celadon) 7%, transparent) 1px, transparent 1px),
+        linear-gradient(color-mix(in oklab, var(--color-nm-celadon) 4%, transparent) 1px, transparent 1px),
+        linear-gradient(90deg, color-mix(in oklab, var(--color-nm-celadon) 4%, transparent) 1px, transparent 1px),
         radial-gradient(
             ellipse 75% 55% at 50% 28%,
             color-mix(in oklab, var(--color-nm-celadon) 7%, transparent),
@@ -62,77 +63,156 @@ body {
     background: var(--color-nm-celadon-mid);
 }
 
-.nm-panel {
-    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 14%, transparent);
-    background: color-mix(in oklab, var(--color-nm-forest) 88%, black);
+@layer base {
+    button:not(:disabled),
+    summary,
+    select {
+        cursor: pointer;
+    }
+
+    input[type='checkbox'] {
+        accent-color: var(--color-nm-celadon);
+        width: 1rem;
+        height: 1rem;
+    }
+
+    :focus-visible {
+        outline: 2px solid color-mix(in oklab, var(--color-nm-celadon) 60%, transparent);
+        outline-offset: 1px;
+    }
 }
 
-.nm-input {
-    width: 100%;
-    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 18%, transparent);
-    background: color-mix(in oklab, var(--color-nm-void) 70%, black);
-    color: var(--color-nm-cream);
-    border-radius: 0.5rem;
-    padding: 0.625rem 0.75rem;
+@layer components {
+    .nm-panel {
+        border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 14%, transparent);
+        background: color-mix(in oklab, var(--color-nm-forest) 88%, black);
+        border-radius: 0.75rem;
+    }
+
+    .nm-input {
+        width: 100%;
+        border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 20%, transparent);
+        background: var(--color-nm-void);
+        color: var(--color-nm-cream);
+        border-radius: 0.5rem;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+    }
+
+    .nm-input::placeholder {
+        color: color-mix(in oklab, var(--color-nm-cream) 35%, transparent);
+    }
+
+    .nm-input[aria-invalid='true'] {
+        border-color: var(--color-nm-down);
+    }
+
+    .nm-input:disabled {
+        opacity: 0.6;
+    }
+
+    .nm-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        border: 1px solid transparent;
+        border-radius: 0.5rem;
+        padding: 0.45rem 0.9rem;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        font-weight: 600;
+        white-space: nowrap;
+        transition:
+            background-color 120ms ease,
+            border-color 120ms ease;
+    }
+
+    .nm-btn:disabled {
+        opacity: 0.5;
+    }
+
+    .nm-btn-sm {
+        padding: 0.25rem 0.6rem;
+        font-size: 0.8125rem;
+    }
+
+    .nm-btn-primary {
+        background: var(--color-nm-celadon);
+        color: var(--color-nm-ink);
+    }
+
+    .nm-btn-primary:hover:not(:disabled) {
+        background: var(--color-nm-celadon-mid);
+    }
+
+    .nm-btn-ghost {
+        border-color: color-mix(in oklab, var(--color-nm-celadon) 22%, transparent);
+        color: var(--color-nm-cream);
+    }
+
+    .nm-btn-ghost:hover:not(:disabled) {
+        background: color-mix(in oklab, var(--color-nm-celadon) 12%, transparent);
+    }
+
+    .nm-btn-danger {
+        border-color: color-mix(in oklab, var(--color-nm-down) 40%, transparent);
+        color: #ff8f8c;
+    }
+
+    .nm-btn-danger:hover:not(:disabled) {
+        background: color-mix(in oklab, var(--color-nm-down) 15%, transparent);
+    }
+
+    .nm-btn-danger-solid {
+        background: #c62828;
+        color: white;
+    }
+
+    .nm-btn-danger-solid:hover:not(:disabled) {
+        background: #d93636;
+    }
+
+    .nm-table {
+        width: 100%;
+        text-align: left;
+        font-size: 0.875rem;
+    }
+
+    .nm-table th {
+        padding: 0.7rem 1rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: color-mix(in oklab, var(--color-nm-cream) 55%, transparent);
+        white-space: nowrap;
+    }
+
+    .nm-table td {
+        padding: 0.75rem 1rem;
+        border-top: 1px solid color-mix(in oklab, var(--color-nm-celadon) 10%, transparent);
+        vertical-align: middle;
+    }
+
+    .nm-link {
+        font-weight: 600;
+        color: var(--color-nm-cream);
+    }
+
+    .nm-link:hover {
+        color: var(--color-nm-celadon);
+    }
+
+    .nm-muted {
+        color: color-mix(in oklab, var(--color-nm-cream) 58%, transparent);
+    }
+
+    .nm-error {
+        font-size: 0.8125rem;
+        color: #ff8f8c;
+    }
 }
 
-.nm-input:focus {
-    outline: 2px solid color-mix(in oklab, var(--color-nm-celadon) 55%, transparent);
-    outline-offset: 1px;
-}
-
-.nm-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border-radius: 0.5rem;
-    padding: 0.625rem 1rem;
-    font-weight: 600;
-    transition:
-        background-color 120ms ease,
-        border-color 120ms ease,
-        transform 120ms ease;
-}
-
-.nm-btn:active {
-    transform: translateY(1px);
-}
-
-.nm-btn-primary {
-    background: var(--color-nm-celadon);
-    color: var(--color-nm-ink);
-}
-
-.nm-btn-primary:hover {
-    background: var(--color-nm-celadon-mid);
-}
-
-.nm-btn-ghost {
-    border: 1px solid color-mix(in oklab, var(--color-nm-celadon) 22%, transparent);
-    background: transparent;
-    color: var(--color-nm-cream);
-}
-
-.nm-btn-ghost:hover {
-    background: color-mix(in oklab, var(--color-nm-celadon) 12%, transparent);
-}
-
-.nm-btn-danger {
-    background: color-mix(in oklab, var(--color-nm-down) 88%, black);
-    color: white;
-}
-
-.status-up {
-    color: var(--color-nm-celadon);
-}
-
-.status-down {
-    color: var(--color-nm-down);
-}
-
-.status-pending,
-.status-paused,
-.status-maintenance {
-    color: var(--color-nm-mist);
+dialog::backdrop {
+    background: rgb(0 0 0 / 0.65);
 }

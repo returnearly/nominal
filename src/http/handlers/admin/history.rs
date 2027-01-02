@@ -1,76 +1,72 @@
-use laravel::auth::Auth;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
+use laravel::time::Timestamp;
+use serde::Serialize;
 
-use crate::http::handlers::admin::require_admin;
-use crate::models::{CheckResult, Monitor, User};
+use super::monitor_choices;
+use crate::models::{CheckResult, ConditionResult};
 
-#[laravel::query]
-pub struct HistoryFilters {
-    success: Option<String>,
-    monitor_id: Option<String>,
+pub const PER_PAGE: u64 = 50;
+
+#[derive(Serialize)]
+pub struct CheckRow {
+    id: Uuid,
+    monitor_id: Uuid,
+    monitor_name: String,
+    monitor_deleted: bool,
+    probe: Option<String>,
+    success: bool,
+    latency_ms: Option<i32>,
+    http_status: Option<i32>,
+    resolved_ip: Option<String>,
+    message: Option<String>,
+    checked_at: Timestamp,
+    conditions: Vec<ConditionResult>,
 }
 
-pub async fn index(auth: Auth<User>, Query(filters): Query<HistoryFilters>) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
-
-    let mut query = CheckResult::query().order_by(CheckResult::checked_at.desc()).limit(100);
-
-    if let Some(success) = filters.success.as_deref() {
-        match success {
-            "1" => query = query.filter(CheckResult::success.eq(true)),
-            "0" => query = query.filter(CheckResult::success.eq(false)),
-            _ => {}
+impl CheckRow {
+    /// Needs `monitor` and `probe` loaded.
+    pub fn new(row: CheckResult) -> Self {
+        Self {
+            id: row.id,
+            monitor_id: row.monitor_id,
+            monitor_name: row.monitor.name.clone(),
+            monitor_deleted: row.monitor.is_trashed(),
+            probe: row.probe.as_ref().map(|probe| probe.name.clone()),
+            conditions: row.condition_result_list().to_vec(),
+            success: row.success,
+            latency_ms: row.latency_ms,
+            http_status: row.http_status,
+            resolved_ip: row.resolved_ip,
+            message: row.message,
+            checked_at: row.checked_at,
         }
     }
+}
 
-    if let Some(monitor_id) = filters.monitor_id.as_deref()
-        && let Ok(id) = monitor_id.parse::<Uuid>()
-    {
-        query = query.filter(CheckResult::monitor_id.eq(id));
-    }
+#[laravel::query]
+#[derive(Serialize)]
+pub struct HistoryFilters {
+    #[validate(one_of(["1", "0"]))]
+    success: Option<String>,
+    monitor_id: Option<Uuid>,
+}
 
-    let rows = query.get().await?;
-    let monitor_ids: Vec<Uuid> = rows
-        .iter()
-        .map(|row| row.monitor_id)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let monitors = if monitor_ids.is_empty() {
-        Vec::new()
-    } else {
-        Monitor::query().filter(Monitor::id.is_in(monitor_ids)).get().await?
-    };
-    let names: std::collections::HashMap<Uuid, String> =
-        monitors.into_iter().map(|monitor| (monitor.id, monitor.name)).collect();
-
-    let results: Vec<_> = rows
-        .into_iter()
-        .map(|row| {
-            serde_json::json!({
-                "id": row.id,
-                "monitor_id": row.monitor_id,
-                "monitor_name": names.get(&row.monitor_id).cloned().unwrap_or_else(|| "Unknown".into()),
-                "success": row.success,
-                "latency_ms": row.latency_ms,
-                "http_status": row.http_status,
-                "resolved_ip": row.resolved_ip,
-                "message": row.message,
-                "checked_at": row.checked_at.to_string(),
-            })
-        })
-        .collect();
+pub async fn index(Query(filters): Query<HistoryFilters>) -> laravel::Result<Page> {
+    let results = CheckResult::query()
+        .with((CheckResult::monitor, CheckResult::probe))
+        .filter(CheckResult::success.eq_if_some(filters.success.as_deref().map(|success| success == "1")))
+        .filter(CheckResult::monitor_id.eq_if_some(filters.monitor_id))
+        .order_by(CheckResult::checked_at.desc())
+        .order_by(CheckResult::id.desc())
+        .simple_paginate(PER_PAGE)
+        .await?
+        .appends(&filters)
+        .map(CheckRow::new);
 
     Ok(inertia::render(
         "History/Index",
-        props! {
-            results,
-            filters => serde_json::json!({
-                "success": filters.success,
-                "monitor_id": filters.monitor_id,
-            }),
-        },
+        props! { results, filters, monitors => monitor_choices().await? },
     ))
 }

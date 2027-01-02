@@ -11,7 +11,7 @@ pub(crate) mod php;
 pub use any::AnyValue;
 pub use context::CheckContext;
 pub use duration::Duration;
-pub use evaluator::{ConditionEvaluator, ConditionOutcome, Operand};
+pub use evaluator::{ConditionEvaluator, ConditionOutcome, Operand, split_expression};
 pub use json_path::JsonPath;
 pub use pattern::PatternValue;
 

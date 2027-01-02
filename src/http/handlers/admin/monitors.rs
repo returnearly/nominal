@@ -1,17 +1,31 @@
-use laravel::auth::{Auth, Authenticate};
+use std::collections::{BTreeMap, HashSet};
+
+use laravel::db::Condition;
 use laravel::inertia::{self, Page, props};
+use laravel::model::Relation as _;
 use laravel::prelude::*;
 use laravel::str::Uuid;
-use laravel::validation::{InvalidInput, Sometimes};
+use laravel::time::Timestamp;
+use laravel::validation::InvalidInput;
 use serde::Serialize;
 
+use super::history::{self, CheckRow};
+use super::{Choice, FormErrors, all_tags, api_managed, choices, ensure_writable, live, toast, toast_error};
 use crate::actions::{
-    MonitorInput, compute_monitor_uptime, default_condition_expressions, dispatch_monitor_check,
-    load_recent_check_results, normalize_tags, pause_monitor, resume_monitor, save_monitor,
+    MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint, clear_monitor_statistics, compute_monitor_uptime,
+    default_condition_expressions, dispatch_monitor_check, end_monitor_maintenance, load_latency_trend,
+    load_recent_check_results, pause_monitor, resume_monitor, save_monitor, start_monitor_maintenance,
+    sync_monitor_channels,
 };
-use crate::enums::{HttpMethod, IpFamily, MonitorStatus, MonitorType};
-use crate::http::handlers::admin::{nominal_config, option_list, require_admin};
-use crate::models::{CheckResult, Monitor, MonitorCondition, User};
+use crate::checking::ProxyUrl;
+use crate::conditions::split_expression;
+use crate::enums::{
+    ConditionPlaceholder, DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType,
+};
+use crate::models::{CheckResult, MaintenanceWindow, Monitor, MonitorCondition, NotificationChannel, Probe};
+
+const PER_PAGE: u64 = 48;
+const RECENT_CHECKS: usize = 40;
 
 #[derive(Serialize)]
 struct MonitorCard {
@@ -21,304 +35,619 @@ struct MonitorCard {
     tags: Vec<String>,
     #[serde(rename = "type")]
     monitor_type: MonitorType,
+    type_label: &'static str,
     target: String,
     status: MonitorStatus,
+    paused: bool,
     enabled: bool,
     interval_seconds: i32,
-    last_checked_at: Option<String>,
+    last_checked_at: Option<Timestamp>,
     consecutive_failures: i32,
     consecutive_successes: i32,
-    recent: Vec<RecentCheck>,
-    uptime: UptimeProps,
+    recent: Vec<TrendPoint>,
+    uptime: MonitorUptime,
 }
 
-#[derive(Serialize)]
-struct RecentCheck {
-    success: bool,
-    latency_ms: Option<i32>,
-    checked_at: String,
+impl MonitorCard {
+    fn new(monitor: &Monitor, status: MonitorStatus, recent: &[CheckResult], uptime: MonitorUptime) -> Self {
+        Self {
+            id: monitor.id,
+            name: monitor.name.clone(),
+            description: monitor.description.clone(),
+            tags: monitor.tag_list().to_vec(),
+            monitor_type: monitor.monitor_type,
+            type_label: monitor.monitor_type.label(),
+            target: monitor.display_target(),
+            status,
+            paused: monitor.status == MonitorStatus::Paused,
+            enabled: monitor.enabled,
+            interval_seconds: monitor.interval_seconds,
+            last_checked_at: monitor.last_checked_at,
+            consecutive_failures: monitor.consecutive_failures,
+            consecutive_successes: monitor.consecutive_successes,
+            recent: recent.iter().map(point).collect(),
+            uptime,
+        }
+    }
 }
 
-#[derive(Serialize)]
-struct UptimeProps {
-    one_hour: Option<f64>,
-    twenty_four_hours: Option<f64>,
-    seven_days: Option<f64>,
-    thirty_days: Option<f64>,
-    ninety_days: Option<f64>,
+fn point(check: &CheckResult) -> TrendPoint {
+    TrendPoint {
+        checked_at: check.checked_at,
+        latency_ms: check.latency_ms,
+        success: check.success,
+    }
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 struct Stats {
-    up: i64,
-    down: i64,
-    maintenance: i64,
-    pending: i64,
-    paused: i64,
+    up: u64,
+    down: u64,
+    maintenance: u64,
+    pending: u64,
+    paused: u64,
+}
+
+/// The monitors covered by an active maintenance window.
+enum Maintenance {
+    All,
+    Some(HashSet<Uuid>),
+}
+
+impl Maintenance {
+    async fn load() -> laravel::Result<Self> {
+        let windows = MaintenanceWindow::query()
+            .filter(MaintenanceWindow::active())
+            .with(MaintenanceWindow::monitors)
+            .get()
+            .await?;
+
+        if windows.iter().any(|window| window.applies_to_all) {
+            return Ok(Self::All);
+        }
+
+        Ok(Self::Some(
+            windows
+                .iter()
+                .flat_map(|window| window.monitors.iter().map(|monitor| monitor.id))
+                .collect(),
+        ))
+    }
+
+    fn status(&self, monitor: &Monitor) -> MonitorStatus {
+        let covered = match self {
+            Self::All => true,
+            Self::Some(ids) => ids.contains(&monitor.id),
+        };
+
+        if covered {
+            MonitorStatus::Maintenance
+        } else {
+            monitor.status
+        }
+    }
+
+    fn filter(&self, status: MonitorStatus) -> Option<Condition> {
+        match (self, status) {
+            (Self::All, MonitorStatus::Maintenance) => None,
+            (Self::All, _) => Some(Monitor::id.is_in(Vec::<Uuid>::new())),
+            (Self::Some(ids), MonitorStatus::Maintenance) => {
+                Some(Monitor::id.is_in(ids.iter().copied().collect::<Vec<_>>()))
+            }
+            (Self::Some(ids), status) => {
+                Some(Monitor::status.eq(status) & Monitor::id.is_not_in(ids.iter().copied().collect::<Vec<_>>()))
+            }
+        }
+    }
+
+    async fn stats(&self) -> laravel::Result<Stats> {
+        let mut stats = Stats::default();
+        let count = async |status| {
+            Monitor::query()
+                .filter(Monitor::not_deleted())
+                .filter(self.filter(status))
+                .count()
+                .await
+        };
+
+        stats.up = count(MonitorStatus::Up).await?;
+        stats.down = count(MonitorStatus::Down).await?;
+        stats.maintenance = count(MonitorStatus::Maintenance).await?;
+        stats.pending = count(MonitorStatus::Pending).await?;
+        stats.paused = count(MonitorStatus::Paused).await?;
+
+        Ok(stats)
+    }
 }
 
 #[laravel::query]
+#[derive(Serialize)]
 pub struct MonitorFilters {
-    status: Option<String>,
+    status: Option<MonitorStatus>,
     #[serde(rename = "type")]
-    monitor_type: Option<String>,
+    monitor_type: Option<MonitorType>,
     tag: Option<String>,
+    #[validate(max_length(200))]
     q: Option<String>,
 }
 
-pub async fn index(auth: Auth<User>, Query(filters): Query<MonitorFilters>) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
-    let api_managed = nominal_config().api_managed;
+pub async fn index(Query(filters): Query<MonitorFilters>) -> laravel::Result<Page> {
+    let maintenance = Maintenance::load().await?;
+    let tags = all_tags().await?;
 
-    let mut query = Monitor::query().filter(Monitor::not_deleted());
+    let search = filters.q.as_deref().map(str::trim).filter(|q| !q.is_empty()).map(|q| {
+        let needle = q.to_lowercase();
 
-    if let Some(status) = filters.status.as_deref().filter(|value| !value.is_empty())
-        && let Ok(status) = serde_json::from_value::<MonitorStatus>(serde_json::Value::String(status.into()))
-    {
-        query = query.filter(Monitor::status.eq(status));
-    }
-    if let Some(monitor_type) = filters.monitor_type.as_deref().filter(|value| !value.is_empty())
-        && let Ok(monitor_type) = serde_json::from_value::<MonitorType>(serde_json::Value::String(monitor_type.into()))
-    {
-        query = query.filter(Monitor::monitor_type.eq(monitor_type));
-    }
-    if let Some(tag) = filters.tag.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        query = query.filter(Monitor::tagged(tag));
-    }
-    if let Some(q) = filters.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        query =
-            query.filter(Monitor::name.contains(q) | Monitor::target.contains(q) | Monitor::description.contains(q));
-    }
+        tags.iter()
+            .filter(|tag| tag.to_lowercase().contains(&needle))
+            .take(20)
+            .fold(
+                Monitor::name.contains(q) | Monitor::target.contains(q) | Monitor::description.contains(q),
+                |condition, tag| condition | Monitor::tagged(tag),
+            )
+    });
 
-    let monitors = query.order_by(Monitor::name.asc()).get().await?;
-    let ids: Vec<Uuid> = monitors.iter().map(|monitor| monitor.id).collect();
+    let monitors = Monitor::query()
+        .filter(Monitor::not_deleted())
+        .filter(filters.status.and_then(|status| maintenance.filter(status)))
+        .filter(Monitor::monitor_type.eq_if_some(filters.monitor_type))
+        .filter(filters.tag.as_deref().map(Monitor::tagged))
+        .filter(search)
+        .order_by(Monitor::name.asc())
+        .order_by(Monitor::id.asc())
+        .paginate(PER_PAGE)
+        .await?
+        .appends(&filters);
+
+    let ids: Vec<Uuid> = monitors.items().iter().map(|monitor| monitor.id).collect();
     let uptimes = compute_monitor_uptime(&ids).await?;
-    let recent = load_recent_check_results(&ids, 40).await?;
+    let recent = load_recent_check_results(&ids, RECENT_CHECKS).await?;
 
-    let cards: Vec<MonitorCard> = monitors
-        .into_iter()
-        .map(|monitor| {
-            let uptime = uptimes.get(&monitor.id).copied().unwrap_or_default();
-            MonitorCard {
-                id: monitor.id,
-                name: monitor.name.clone(),
-                description: monitor.description.clone(),
-                tags: monitor.tag_list().to_vec(),
-                monitor_type: monitor.monitor_type,
-                target: monitor.target.clone(),
-                status: monitor.status,
-                enabled: monitor.enabled,
-                interval_seconds: monitor.interval_seconds,
-                last_checked_at: monitor.last_checked_at.map(|at| at.to_string()),
-                consecutive_failures: monitor.consecutive_failures,
-                consecutive_successes: monitor.consecutive_successes,
-                recent: recent
-                    .get(&monitor.id)
-                    .into_iter()
-                    .flatten()
-                    .map(|check| RecentCheck {
-                        success: check.success,
-                        latency_ms: check.latency_ms,
-                        checked_at: check.checked_at.to_string(),
-                    })
-                    .collect(),
-                uptime: UptimeProps {
-                    one_hour: uptime.one_hour,
-                    twenty_four_hours: uptime.twenty_four_hours,
-                    seven_days: uptime.seven_days,
-                    thirty_days: uptime.thirty_days,
-                    ninety_days: uptime.ninety_days,
-                },
-            }
-        })
-        .collect();
-
-    let stats = Stats {
-        up: Monitor::query()
-            .filter(Monitor::not_deleted() & Monitor::status.eq(MonitorStatus::Up))
-            .count()
-            .await? as i64,
-        down: Monitor::query()
-            .filter(Monitor::not_deleted() & Monitor::status.eq(MonitorStatus::Down))
-            .count()
-            .await? as i64,
-        maintenance: Monitor::query()
-            .filter(Monitor::not_deleted() & Monitor::status.eq(MonitorStatus::Maintenance))
-            .count()
-            .await? as i64,
-        pending: Monitor::query()
-            .filter(Monitor::not_deleted() & Monitor::status.eq(MonitorStatus::Pending))
-            .count()
-            .await? as i64,
-        paused: Monitor::query()
-            .filter(Monitor::not_deleted() & Monitor::status.eq(MonitorStatus::Paused))
-            .count()
-            .await? as i64,
-    };
+    let monitors = monitors.map(|monitor| {
+        MonitorCard::new(
+            &monitor,
+            maintenance.status(&monitor),
+            recent.get(&monitor.id).map_or(&[], Vec::as_slice),
+            uptimes.get(&monitor.id).copied().unwrap_or_default(),
+        )
+    });
 
     Ok(inertia::render(
         "Monitors/Index",
         props! {
-            monitors => cards,
-            stats,
-            filters => serde_json::json!({
-                "status": filters.status,
-                "type": filters.monitor_type,
-                "tag": filters.tag,
-                "q": filters.q,
-            }),
-            apiManaged => api_managed,
+            monitors => live(monitors, "monitors")?,
+            stats => live(maintenance.stats().await?, "monitors")?,
+            filters,
+            tags,
+            types => choices(MonitorType::ALL, MonitorType::as_str, MonitorType::label),
         },
     ))
 }
 
-pub async fn show(auth: Auth<User>, monitor: Monitor) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
+#[derive(Serialize)]
+struct MonitorDetail {
+    #[serde(flatten)]
+    card: MonitorCard,
+    method: Option<HttpMethod>,
+    timeout_seconds: i32,
+    retention_days: i32,
+    follow_redirects: bool,
+    verify_tls: bool,
+    dns_query: Option<String>,
+    next_check_at: Option<Timestamp>,
+    last_status_changed_at: Option<Timestamp>,
+    last_heartbeat_at: Option<Timestamp>,
+    certificate_expires_at: Option<Timestamp>,
+    domain_expires_at: Option<Timestamp>,
+    conditions: Vec<String>,
+    probes: Vec<String>,
+    channels: Vec<String>,
+    heartbeat_urls: Vec<Choice>,
+    badge_markdown: String,
+    maintenance: Option<ActiveWindow>,
+    direct_maintenance: bool,
+}
+
+#[derive(Serialize)]
+struct ActiveWindow {
+    id: Uuid,
+    title: String,
+    message: Option<String>,
+    ends_at: Option<Timestamp>,
+}
+
+fn heartbeat_urls(monitor: &Monitor) -> Vec<Choice> {
+    let mut urls: Vec<Choice> = [
+        ("Heartbeat URL", None),
+        ("Start URL", Some(HeartbeatSignal::Start)),
+        ("Finish URL", Some(HeartbeatSignal::Finish)),
+        ("Error URL", Some(HeartbeatSignal::Error)),
+    ]
+    .into_iter()
+    .filter_map(|(label, signal)| Some(Choice::new(monitor.heartbeat_url(signal)?, label)))
+    .collect();
+
+    if monitor.monitor_type.is_heartbeat()
+        && monitor.heartbeat_slug_enabled
+        && let Some(token) = &monitor.heartbeat_token
+    {
+        urls.push(Choice::new(
+            laravel::url::to(&format!("/api/heartbeat/{token}")),
+            "Secret URL",
+        ));
+    }
+
+    urls
+}
+
+async fn conditions(monitor: &Monitor) -> laravel::Result<Vec<String>> {
+    monitor
+        .conditions()
+        .order_by(MonitorCondition::sort.asc())
+        .pluck(MonitorCondition::expression)
+        .await
+}
+
+pub async fn show(monitor: Monitor) -> laravel::Result<Page> {
     laravel::abort_if(monitor.is_trashed(), 404)?;
 
     let uptime = compute_monitor_uptime(&[monitor.id])
         .await?
         .remove(&monitor.id)
         .unwrap_or_default();
-    let recent_map = load_recent_check_results(&[monitor.id], 40).await?;
-    let recent = recent_map.get(&monitor.id).cloned().unwrap_or_default();
+    let recent = load_recent_check_results(&[monitor.id], RECENT_CHECKS)
+        .await?
+        .remove(&monitor.id)
+        .unwrap_or_default();
+    let window = monitor.active_maintenance_window().await?;
+    let direct_maintenance = window.is_some()
+        && MaintenanceWindow::query()
+            .filter(
+                MaintenanceWindow::active()
+                    & MaintenanceWindow::applies_to_all.eq(false)
+                    & MaintenanceWindow::monitors.exists_where(Monitor::id.eq(monitor.id)),
+            )
+            .exists()
+            .await?;
+    let status = if window.is_some() {
+        MonitorStatus::Maintenance
+    } else {
+        monitor.status
+    };
+
+    let mut trend = load_latency_trend(monitor.id, 24).await?;
+    let hourly = trend.len() > 1;
+    if !hourly {
+        trend = recent.iter().map(point).collect();
+    }
+
+    let detail = MonitorDetail {
+        card: MonitorCard::new(&monitor, status, &recent, uptime),
+        method: monitor.method,
+        timeout_seconds: monitor.timeout_seconds,
+        retention_days: monitor.retention_days,
+        follow_redirects: monitor.follow_redirects,
+        verify_tls: monitor.verify_tls,
+        dns_query: monitor
+            .dns_query_name
+            .as_ref()
+            .map(|name| format!("{} {name}", monitor.dns_query_type.map_or("", DnsQueryType::as_str))),
+        next_check_at: monitor.next_check_at,
+        last_status_changed_at: monitor.last_status_changed_at,
+        last_heartbeat_at: monitor.last_heartbeat_at,
+        certificate_expires_at: recent.iter().rev().find_map(|check| check.certificate_expires_at),
+        domain_expires_at: recent.iter().rev().find_map(|check| check.domain_expires_at),
+        conditions: conditions(&monitor).await?,
+        probes: monitor
+            .probes()
+            .query()
+            .order_by(Probe::name.asc())
+            .pluck(Probe::name)
+            .await?,
+        channels: monitor
+            .notification_channels()
+            .query()
+            .order_by(NotificationChannel::name.asc())
+            .pluck(NotificationChannel::name)
+            .await?,
+        heartbeat_urls: heartbeat_urls(&monitor),
+        badge_markdown: monitor.badge_markdown(),
+        maintenance: window.map(|window| ActiveWindow {
+            id: window.id,
+            title: window.title,
+            message: window.message,
+            ends_at: window.ends_at,
+        }),
+        direct_maintenance,
+    };
+
     let history = CheckResult::query()
+        .with((CheckResult::monitor, CheckResult::probe))
         .filter(CheckResult::monitor_id.eq(monitor.id))
         .order_by(CheckResult::checked_at.desc())
-        .limit(50)
-        .get()
-        .await?;
-    let conditions = monitor.conditions().pluck(MonitorCondition::expression).await?;
+        .order_by(CheckResult::id.desc())
+        .simple_paginate(history::PER_PAGE)
+        .await?
+        .map(CheckRow::new);
 
-    let card = serde_json::json!({
-        "id": monitor.id,
-        "name": monitor.name,
-        "description": monitor.description,
-        "tags": monitor.tag_list(),
-        "type": monitor.monitor_type,
-        "target": monitor.target,
-        "status": monitor.status,
-        "enabled": monitor.enabled,
-        "interval_seconds": monitor.interval_seconds,
-        "timeout_seconds": monitor.timeout_seconds,
-        "method": monitor.method,
-        "follow_redirects": monitor.follow_redirects,
-        "verify_tls": monitor.verify_tls,
-        "request_body": monitor.request_body,
-        "conditions": conditions,
-        "last_checked_at": monitor.last_checked_at.map(|at| at.to_string()),
-        "consecutive_failures": monitor.consecutive_failures,
-        "consecutive_successes": monitor.consecutive_successes,
-        "recent": recent.iter().map(|check| serde_json::json!({
-            "success": check.success,
-            "latency_ms": check.latency_ms,
-            "checked_at": check.checked_at.to_string(),
-        })).collect::<Vec<_>>(),
-        "uptime": {
-            "one_hour": uptime.one_hour,
-            "twenty_four_hours": uptime.twenty_four_hours,
-            "seven_days": uptime.seven_days,
-            "thirty_days": uptime.thirty_days,
-            "ninety_days": uptime.ninety_days,
-        }
-    });
-
-    let history_rows: Vec<_> = history
-        .into_iter()
-        .map(|row| {
-            serde_json::json!({
-                "id": row.id,
-                "monitor_id": row.monitor_id,
-                "monitor_name": monitor.name,
-                "success": row.success,
-                "latency_ms": row.latency_ms,
-                "http_status": row.http_status,
-                "resolved_ip": row.resolved_ip,
-                "message": row.message,
-                "checked_at": row.checked_at.to_string(),
-            })
-        })
-        .collect();
-
-    let trend: Vec<_> = recent
-        .iter()
-        .map(|row| {
-            serde_json::json!({
-                "checked_at": row.checked_at.to_string(),
-                "latency_ms": row.latency_ms,
-                "success": row.success,
-            })
-        })
-        .collect();
+    let channel = format!("monitors.{}", monitor.id);
 
     Ok(inertia::render(
         "Monitors/Show",
         props! {
-            monitor => card,
-            history => history_rows,
-            trend,
-            apiManaged => nominal_config().api_managed,
+            monitor => live(detail, &channel)?,
+            history => live(history, &channel)?,
+            trend => live(trend, &channel)?,
+            hourly,
         },
     ))
 }
 
-pub async fn create(auth: Auth<User>) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
-    laravel::abort_if(nominal_config().api_managed, 403)?;
-
-    form_page(None).await
+#[derive(Serialize)]
+struct MonitorForm {
+    id: Option<Uuid>,
+    name: String,
+    description: Option<String>,
+    tags: Vec<String>,
+    #[serde(rename = "type")]
+    monitor_type: MonitorType,
+    target: String,
+    method: Option<HttpMethod>,
+    ip_family: IpFamily,
+    interval_seconds: i32,
+    timeout_seconds: i32,
+    retention_days: i32,
+    enabled: bool,
+    follow_redirects: bool,
+    verify_tls: bool,
+    proxy_url: Option<String>,
+    request_headers: Vec<Header>,
+    request_body: Option<String>,
+    dns_query_name: Option<String>,
+    dns_query_type: Option<DnsQueryType>,
+    heartbeat_slug: Option<String>,
+    heartbeat_slug_enabled: bool,
+    conditions: Vec<String>,
+    probe_ids: Vec<Uuid>,
+    channel_ids: Vec<Uuid>,
 }
 
-pub async fn edit(auth: Auth<User>, monitor: Monitor) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
-    laravel::abort_if(monitor.is_trashed() || nominal_config().api_managed, 404)?;
-
-    form_page(Some(monitor)).await
+#[derive(Serialize)]
+struct Header {
+    name: String,
+    value: String,
 }
 
-async fn form_page(monitor: Option<Monitor>) -> laravel::Result<Page> {
-    let conditions = match &monitor {
-        Some(monitor) => monitor.conditions().pluck(MonitorCondition::expression).await?,
-        None => default_condition_expressions(MonitorType::Http),
+#[derive(Serialize)]
+struct TypeInfo {
+    value: MonitorType,
+    label: &'static str,
+    http: bool,
+    headers: bool,
+    body: bool,
+    dns: bool,
+    tls: bool,
+    proxy: bool,
+    database: bool,
+    outbound: bool,
+    conditions: Vec<String>,
+    placeholders: &'static [ConditionPlaceholder],
+}
+
+#[derive(Serialize)]
+struct PlaceholderInfo {
+    comparators: &'static [crate::enums::ConditionComparator],
+    comparator: crate::enums::ConditionComparator,
+    value: &'static str,
+}
+
+#[laravel::query]
+pub struct CreateQuery {
+    replicate: Option<Uuid>,
+}
+
+pub async fn create(Query(query): Query<CreateQuery>) -> laravel::Result<Page> {
+    ensure_writable()?;
+
+    let source = match query.replicate {
+        Some(id) => Monitor::first_where(Monitor::not_deleted() & Monitor::id.eq(id)).await?,
+        None => None,
     };
 
-    let payload = match monitor {
-        Some(monitor) => serde_json::json!({
-            "id": monitor.id,
-            "name": monitor.name,
-            "description": monitor.description,
-            "tags": monitor.tag_list(),
-            "type": monitor.monitor_type,
-            "target": monitor.target,
-            "method": monitor.method,
-            "interval_seconds": monitor.interval_seconds,
-            "timeout_seconds": monitor.timeout_seconds,
-            "enabled": monitor.enabled,
-            "follow_redirects": monitor.follow_redirects,
-            "verify_tls": monitor.verify_tls,
-            "request_body": monitor.request_body,
-            "conditions": conditions,
-            "dns_query_name": monitor.dns_query_name,
-            "dns_query_type": monitor.dns_query_type,
-            "ip_family": monitor.ip_family,
-        }),
-        None => serde_json::Value::Null,
+    form_page(source, true).await
+}
+
+pub async fn edit(monitor: Monitor) -> laravel::Result<Page> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+
+    form_page(Some(monitor), false).await
+}
+
+async fn default_probes() -> laravel::Result<Vec<Uuid>> {
+    Probe::query().filter(Probe::defaults()).pluck(Probe::id).await
+}
+
+async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<Page> {
+    let defaults = default_probes().await?;
+    let urls = match &monitor {
+        Some(monitor) if !creating => heartbeat_urls(monitor),
+        _ => Vec::new(),
     };
+
+    let form = match monitor {
+        Some(monitor) => {
+            let mut conditions = conditions(&monitor).await?;
+            let mut probe_ids = monitor.probes().query().pluck(Probe::id).await?;
+
+            if creating && monitor.monitor_type.uses_outbound_probe() {
+                if conditions.is_empty() {
+                    conditions = default_condition_expressions(monitor.monitor_type);
+                }
+                if probe_ids.is_empty() {
+                    probe_ids.clone_from(&defaults);
+                }
+            }
+
+            let target = if creating && monitor.target.starts_with("/api/heartbeat/") {
+                String::new()
+            } else {
+                monitor.target.clone()
+            };
+
+            MonitorForm {
+                id: (!creating).then_some(monitor.id),
+                name: if creating {
+                    copy_name(&monitor.name)
+                } else {
+                    monitor.name.clone()
+                },
+                description: monitor.description.clone(),
+                tags: monitor.tag_list().to_vec(),
+                monitor_type: monitor.monitor_type,
+                target,
+                method: monitor.method,
+                ip_family: monitor.ip_family,
+                interval_seconds: monitor.interval_seconds,
+                timeout_seconds: monitor.timeout_seconds,
+                retention_days: monitor.retention_days,
+                enabled: monitor.enabled,
+                follow_redirects: monitor.follow_redirects,
+                verify_tls: monitor.verify_tls,
+                proxy_url: monitor.proxy_url.as_deref().cloned(),
+                request_headers: monitor
+                    .headers()
+                    .into_iter()
+                    .map(|(name, value)| Header { name, value })
+                    .collect(),
+                request_body: monitor.request_body.clone(),
+                dns_query_name: monitor.dns_query_name.clone(),
+                dns_query_type: monitor.dns_query_type,
+                heartbeat_slug: monitor.heartbeat_slug.clone().filter(|_| !creating),
+                heartbeat_slug_enabled: monitor.heartbeat_slug_enabled && !creating,
+                conditions,
+                probe_ids,
+                channel_ids: monitor
+                    .notification_channels()
+                    .query()
+                    .pluck(NotificationChannel::id)
+                    .await?,
+            }
+        }
+        None => MonitorForm {
+            id: None,
+            name: String::new(),
+            description: None,
+            tags: Vec::new(),
+            monitor_type: MonitorType::Http,
+            target: String::new(),
+            method: Some(HttpMethod::Get),
+            ip_family: IpFamily::Any,
+            interval_seconds: 60,
+            timeout_seconds: 10,
+            retention_days: 30,
+            enabled: true,
+            follow_redirects: true,
+            verify_tls: true,
+            proxy_url: None,
+            request_headers: Vec::new(),
+            request_body: None,
+            dns_query_name: None,
+            dns_query_type: None,
+            heartbeat_slug: None,
+            heartbeat_slug_enabled: false,
+            conditions: default_condition_expressions(MonitorType::Http),
+            probe_ids: defaults.clone(),
+            channel_ids: Vec::new(),
+        },
+    };
+
+    let types: Vec<TypeInfo> = MonitorType::ALL
+        .into_iter()
+        .map(|kind| TypeInfo {
+            value: kind,
+            label: kind.label(),
+            http: kind.uses_http_request(),
+            headers: kind.uses_request_headers(),
+            body: kind.uses_request_body(),
+            dns: kind.uses_dns_query(),
+            tls: kind.uses_verify_tls(),
+            proxy: kind.uses_proxy(),
+            database: kind.uses_database_url(),
+            outbound: kind.uses_outbound_probe(),
+            conditions: default_condition_expressions(kind),
+            placeholders: ConditionPlaceholder::for_type(kind),
+        })
+        .collect();
+    let placeholders: BTreeMap<_, _> = ConditionPlaceholder::ALL
+        .into_iter()
+        .map(|placeholder| {
+            (
+                placeholder.as_str(),
+                PlaceholderInfo {
+                    comparators: placeholder.comparators(),
+                    comparator: placeholder.default_comparator(),
+                    value: placeholder.default_value(),
+                },
+            )
+        })
+        .collect();
+    let probes: Vec<Choice> = Probe::query()
+        .order_by(Probe::name.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|probe| {
+            let label = if probe.enabled {
+                probe.name
+            } else {
+                format!("{} (disabled)", probe.name)
+            };
+            Choice::new(probe.id, label)
+        })
+        .collect();
+    let channels: Vec<Choice> = NotificationChannel::query()
+        .order_by(NotificationChannel::name.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|channel| Choice::new(channel.id, channel.name))
+        .collect();
 
     Ok(inertia::render(
         "Monitors/Form",
         props! {
-            mode => if payload.is_null() { "create" } else { "edit" },
-            monitor => payload,
-            types => option_list(MonitorType::ALL.into_iter().map(|item| (item.as_str(), item.label()))),
-            methods => option_list(HttpMethod::ALL.into_iter().map(|item| (item.as_str(), item.as_str()))),
-            defaultConditions => MonitorType::ALL
-                .into_iter()
-                .map(|item| (item.as_str(), default_condition_expressions(item)))
-                .collect::<std::collections::BTreeMap<_, _>>(),
-            ipFamilies => option_list(IpFamily::ALL.into_iter().map(|item| (item.as_str(), item.as_str()))),
+            monitor => form,
+            readOnly => api_managed(),
+            heartbeatUrls => urls,
+            defaultProbes => defaults,
+            types,
+            placeholders,
+            probes,
+            channels,
+            tags => all_tags().await?,
+            methods => choices(HttpMethod::ALL, HttpMethod::as_str, HttpMethod::as_str),
+            dnsTypes => choices(DnsQueryType::ALL, DnsQueryType::as_str, DnsQueryType::as_str),
+            ipFamilies => vec![
+                Choice::new("any", "Any"),
+                Choice::new("ipv4", "IPv4"),
+                Choice::new("ipv6", "IPv6"),
+            ],
         },
     ))
+}
+
+fn copy_name(name: &str) -> String {
+    const SUFFIX: &str = " (copy)";
+    let kept: String = name.chars().take(255 - SUFFIX.len()).collect();
+
+    format!("{}{SUFFIX}", kept.trim_end())
+}
+
+#[laravel::input]
+pub struct HeaderInput {
+    #[validate(required, max_length(255), label = "header name")]
+    name: String,
+    value: Option<String>,
 }
 
 #[laravel::input]
@@ -326,130 +655,215 @@ async fn form_page(monitor: Option<Monitor>) -> laravel::Result<Page> {
 pub struct StoreMonitor {
     #[validate(required, max_length(255))]
     name: String,
-    description: Sometimes<Option<String>>,
-    tags: Sometimes<Option<String>>,
-    #[validate(required)]
+    #[validate(max_length(4000))]
+    description: Option<String>,
+    #[validate(max_items(32), each(max_length(64)))]
+    #[serde(default)]
+    tags: Vec<String>,
+    #[validate(required, label = "type")]
     #[serde(rename = "type")]
     monitor_type: MonitorType,
     #[validate(max_length(255))]
     target: Option<String>,
-    method: Sometimes<Option<HttpMethod>>,
-    #[validate(min_value(10))]
-    interval_seconds: Sometimes<i32>,
-    #[validate(min_value(1), max_value(120))]
-    timeout_seconds: Sometimes<i32>,
-    ip_family: Sometimes<IpFamily>,
-    request_body: Sometimes<Option<String>>,
-    conditions: Sometimes<Option<String>>,
+    method: Option<HttpMethod>,
+    ip_family: Option<IpFamily>,
+    #[validate(min_value(10), max_value(31_536_000), label = "interval")]
+    interval_seconds: Option<i32>,
+    #[validate(min_value(1), max_value(120), label = "timeout")]
+    timeout_seconds: Option<i32>,
+    #[validate(min_value(1), max_value(3650), label = "retention")]
+    retention_days: Option<i32>,
+    enabled: Option<bool>,
+    follow_redirects: Option<bool>,
+    verify_tls: Option<bool>,
+    #[validate(max_length(2048))]
+    proxy_url: Option<String>,
+    #[validate(max_items(100))]
     #[serde(default)]
-    enabled: bool,
+    request_headers: Vec<HeaderInput>,
+    request_body: Option<String>,
+    #[validate(max_length(255), label = "query name")]
+    dns_query_name: Option<String>,
+    dns_query_type: Option<DnsQueryType>,
+    #[validate(max_length(64), label = "slug")]
+    heartbeat_slug: Option<String>,
     #[serde(default)]
-    follow_redirects: bool,
+    heartbeat_slug_enabled: bool,
+    #[validate(max_items(100), each(required, max_length(255)))]
     #[serde(default)]
-    verify_tls: bool,
+    conditions: Vec<String>,
+    #[validate(each(exists(Probe::id)))]
+    #[serde(default)]
+    probe_ids: Vec<Uuid>,
+    #[validate(each(exists(NotificationChannel::id)))]
+    #[serde(default)]
+    channel_ids: Vec<Uuid>,
 }
 
-pub async fn store(auth: Auth<User>, form: Valid<StoreMonitor>) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
-    laravel::abort_if(nominal_config().api_managed, 403)?;
+impl StoreMonitor {
+    fn validate(&self) -> laravel::Result<()> {
+        let kind = self.monitor_type;
+        let mut errors = InvalidInput::new();
 
-    let monitor = save_monitor(form_to_input(&form, true)?, None).await?;
+        if kind.uses_outbound_probe() && self.target.is_none() {
+            errors.add("target", "The target field is required.");
+        }
+        if kind.uses_dns_query() && self.dns_query_name.is_none() {
+            errors.add("dns_query_name", "The query name field is required.");
+        }
+        if kind.uses_proxy()
+            && let Err(error) = ProxyUrl::try_parse(self.proxy_url.as_deref())
+        {
+            errors.add("proxy_url", error.to_string());
+        }
+        if kind.uses_outbound_probe() {
+            for (index, condition) in self.conditions.iter().enumerate() {
+                if let Err(error) = split_expression(condition) {
+                    errors.add(format!("conditions.{index}"), error.to_string());
+                }
+            }
+        }
 
-    Ok(Redirect::to(format!("/admin/monitors/{}", monitor.id)).with("status", "Monitor created."))
+        if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
+    }
+
+    async fn save(self, monitor: Option<Monitor>) -> laravel::Result<Monitor> {
+        self.validate()?;
+
+        let heartbeat = self.monitor_type.is_heartbeat();
+        let target = match &monitor {
+            Some(monitor) if heartbeat && !monitor.monitor_type.is_heartbeat() => Some("heartbeat".into()),
+            None if heartbeat => None,
+            _ => self.target,
+        };
+        let input = MonitorInput {
+            name: Some(self.name),
+            description: Some(self.description),
+            tags: Some(Some(self.tags)),
+            monitor_type: Some(self.monitor_type),
+            enabled: self.enabled,
+            interval_seconds: self.interval_seconds,
+            timeout_seconds: self.timeout_seconds,
+            ip_family: self.ip_family,
+            target,
+            method: self.method,
+            request_headers: Some(
+                self.request_headers
+                    .into_iter()
+                    .map(|header| (header.name, header.value.unwrap_or_default()))
+                    .collect(),
+            ),
+            request_body: Some(self.request_body.unwrap_or_default()),
+            dns_query_name: Some(self.dns_query_name.unwrap_or_default()),
+            dns_query_type: self.dns_query_type,
+            heartbeat_slug: Some(self.heartbeat_slug.filter(|_| self.heartbeat_slug_enabled)),
+            heartbeat_slug_enabled: Some(self.heartbeat_slug_enabled),
+            follow_redirects: self.follow_redirects,
+            verify_tls: self.verify_tls,
+            proxy_url: Some(self.proxy_url.unwrap_or_default()),
+            retention_days: self.retention_days,
+            conditions: Some(Some(self.conditions).filter(|conditions| !conditions.is_empty())),
+            probe_ids: Some(Some(self.probe_ids).filter(|ids| !ids.is_empty())),
+        };
+        let channel_ids = self.channel_ids;
+
+        laravel::db::transaction(async |_| {
+            let monitor = Box::pin(save_monitor(input, monitor)).await.for_form()?;
+            sync_monitor_channels(&monitor, &channel_ids).await?;
+
+            Ok(monitor)
+        })
+        .await
+    }
 }
 
-pub async fn update(auth: Auth<User>, monitor: Monitor, form: Valid<StoreMonitor>) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
-    laravel::abort_if(monitor.is_trashed() || nominal_config().api_managed, 404)?;
+pub async fn store(Valid(form): Valid<StoreMonitor>) -> laravel::Result<Redirect> {
+    ensure_writable()?;
+    let monitor = Box::pin(form.save(None)).await?;
 
-    let monitor = save_monitor(form_to_input(&form, false)?, Some(monitor)).await?;
-
-    Ok(Redirect::to(format!("/admin/monitors/{}", monitor.id)).with("status", "Monitor saved."))
+    toast("Monitor created.", redirect!(show, &monitor))
 }
 
-pub async fn check_now(auth: Auth<User>, mut monitor: Monitor) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
+pub async fn update(monitor: Monitor, Valid(form): Valid<StoreMonitor>) -> laravel::Result<Redirect> {
     laravel::abort_if(monitor.is_trashed(), 404)?;
-    dispatch_monitor_check(&mut monitor, false).await?;
+    ensure_writable()?;
+    let monitor = Box::pin(form.save(Some(monitor))).await?;
 
-    Ok(Redirect::back().with("status", "Check queued."))
+    toast("Monitor saved.", redirect!(show, &monitor))
 }
 
-pub async fn pause(auth: Auth<User>, mut monitor: Monitor) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
+pub async fn destroy(mut monitor: Monitor) -> laravel::Result<Redirect> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+    ensure_writable()?;
+    monitor.soft_delete().await?;
+
+    toast("Monitor deleted.", redirect!(index))
+}
+
+pub async fn check_now(mut monitor: Monitor) -> laravel::Result<Redirect> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+
+    match dispatch_monitor_check(&mut monitor, false).await? {
+        0 => toast_error(
+            "No check was queued. One may already be waiting, or no enabled probe is assigned.",
+            Redirect::back(),
+        ),
+        1 => toast("Check queued.", Redirect::back()),
+        queued => toast(format!("{queued} checks queued."), Redirect::back()),
+    }
+}
+
+pub async fn pause(mut monitor: Monitor) -> laravel::Result<Redirect> {
     laravel::abort_if(monitor.is_trashed(), 404)?;
     pause_monitor(&mut monitor).await?;
 
-    Ok(Redirect::back().with("status", "Monitor paused."))
+    toast("Monitor paused.", Redirect::back())
 }
 
-pub async fn resume(auth: Auth<User>, mut monitor: Monitor) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
+pub async fn resume(mut monitor: Monitor) -> laravel::Result<Redirect> {
     laravel::abort_if(monitor.is_trashed(), 404)?;
     resume_monitor(&mut monitor).await?;
 
-    Ok(Redirect::back().with("status", "Monitor resumed."))
+    toast("Monitor resumed.", Redirect::back())
 }
 
-fn form_to_input(form: &StoreMonitor, creating: bool) -> laravel::Result<MonitorInput> {
-    let target = form.target.clone().filter(|target| !target.trim().is_empty());
-    if target.is_none() && form.monitor_type != MonitorType::Heartbeat {
-        return Err(InvalidInput::new()
-            .with("target", "The target field is required.")
-            .into());
-    }
+pub async fn clear_statistics(mut monitor: Monitor) -> laravel::Result<Redirect> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+    clear_monitor_statistics(&mut monitor).await?;
 
-    let tags = match &form.tags {
-        Sometimes::Present(value) => Some(Some(normalize_tags(
-            &value
-                .as_deref()
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .map(str::to_string)
-                .collect::<Vec<_>>(),
-        ))),
-        Sometimes::Missing if creating => Some(Some(Vec::new())),
-        Sometimes::Missing => None,
-    };
-
-    let conditions = match &form.conditions {
-        Sometimes::Present(value) => {
-            let lines: Vec<String> = value
-                .as_deref()
-                .unwrap_or_default()
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_string)
-                .collect();
-
-            Some((!lines.is_empty()).then_some(lines))
-        }
-        Sometimes::Missing if creating => Some(None),
-        Sometimes::Missing => None,
-    };
-
-    Ok(MonitorInput {
-        name: Some(form.name.clone()),
-        description: form.description.present().cloned(),
-        tags,
-        monitor_type: Some(form.monitor_type),
-        enabled: Some(form.enabled),
-        interval_seconds: form.interval_seconds.present().copied(),
-        timeout_seconds: form.timeout_seconds.present().copied(),
-        ip_family: form.ip_family.present().copied(),
-        target,
-        method: form.method.present().copied().flatten(),
-        request_body: form.request_body.present().map(|body| body.clone().unwrap_or_default()),
-        follow_redirects: Some(form.follow_redirects),
-        verify_tls: Some(form.verify_tls),
-        conditions,
-        ..MonitorInput::default()
-    })
+    toast("Statistics cleared.", Redirect::back())
 }
 
-#[allow(dead_code)]
-fn _authenticate() -> Authenticate {
-    Authenticate
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StartMaintenance {
+    #[validate(required, max_length(255))]
+    title: String,
+    message: Option<String>,
+    ends_at: Option<Timestamp>,
+}
+
+pub async fn start_maintenance(monitor: Monitor, Valid(form): Valid<StartMaintenance>) -> laravel::Result<Redirect> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+
+    start_monitor_maintenance(
+        &monitor,
+        MaintenanceWindowInput {
+            title: Some(form.title),
+            message: Some(form.message),
+            ends_at: Some(form.ends_at),
+            ..MaintenanceWindowInput::default()
+        },
+    )
+    .await
+    .for_form()?;
+
+    toast("Maintenance started.", Redirect::back())
+}
+
+pub async fn end_maintenance(monitor: Monitor) -> laravel::Result<Redirect> {
+    laravel::abort_if(monitor.is_trashed(), 404)?;
+    end_monitor_maintenance(&monitor).await?;
+
+    toast("Maintenance ended.", Redirect::back())
 }

@@ -1,43 +1,131 @@
-import { Link, usePage } from '@inertiajs/react';
-import type { ReactNode } from 'react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
 
-import type { SharedProps } from '../types';
+import type { Toast } from '@/types';
 
 const NAV = [
     { href: '/admin/monitors', label: 'Monitors' },
     { href: '/admin/history', label: 'History' },
-    { href: '/admin/status-pages', label: 'Status Pages' },
+    { href: '/admin/status-pages', label: 'Status pages' },
     { href: '/admin/incidents', label: 'Incidents' },
-    { href: '/admin/scheduled-reports', label: 'Reports' },
     { href: '/admin/maintenance', label: 'Maintenance' },
+    { href: '/admin/scheduled-reports', label: 'Reports' },
     { href: '/admin/settings', label: 'Settings' },
 ];
 
-export default function AdminLayout({ children, title }: { children: ReactNode; title?: string }) {
-    const page = usePage<SharedProps>();
-    const { auth, nominal, flash, name } = page.props;
-    const path = typeof window !== 'undefined' ? window.location.pathname : '';
-    const toast = typeof flash?.toast === 'string' ? flash.toast : null;
+const SETTINGS = [
+    { href: '/admin/settings', label: 'General' },
+    { href: '/admin/settings/channels', label: 'Notification channels' },
+    { href: '/admin/settings/probes', label: 'Probes' },
+    { href: '/admin/settings/users', label: 'Users' },
+];
+
+// Toasts outlive the layout, which remounts on every page change.
+let toast: (Toast & { id: number }) | null = null;
+let counter = 0;
+const listeners = new Set<() => void>();
+
+function show(next: Toast | null) {
+    toast = next && { ...next, id: ++counter };
+    listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== 'undefined') {
+    router.on('flash', (event) => {
+        if (event.detail.flash.toast) {
+            show(event.detail.flash.toast);
+        }
+    });
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+}
+
+function Toaster() {
+    const current = useSyncExternalStore(
+        subscribe,
+        () => toast,
+        () => null,
+    );
+
+    useEffect(() => {
+        if (current?.kind !== 'success') {
+            return;
+        }
+        const timer = setTimeout(() => show(null), 4000);
+        return () => clearTimeout(timer);
+    }, [current]);
+
+    if (!current) {
+        return null;
+    }
+
+    return (
+        <div
+            key={current.id}
+            role={current.kind === 'error' ? 'alert' : 'status'}
+            className={`fixed right-4 bottom-4 z-50 flex max-w-md items-start gap-3 rounded-xl border bg-nm-forest px-4 py-3 text-sm shadow-2xl ${
+                current.kind === 'error' ? 'border-nm-down/60' : 'border-nm-celadon/40'
+            }`}
+        >
+            <span
+                className={`mt-1.5 size-2 shrink-0 rounded-full ${current.kind === 'error' ? 'bg-nm-down' : 'bg-nm-celadon'}`}
+            />
+            <span className="break-words">{current.message}</span>
+            <button type="button" aria-label="Dismiss" className="nm-muted px-1" onClick={() => show(null)}>
+                ×
+            </button>
+        </div>
+    );
+}
+
+const within = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
+
+export default function AdminLayout({
+    children,
+    title,
+    subtitle,
+    actions,
+    back,
+    narrow,
+}: {
+    children: ReactNode;
+    title: string;
+    subtitle?: ReactNode;
+    actions?: ReactNode;
+    back?: { href: string; label: string };
+    narrow?: boolean;
+}) {
+    const { props, url } = usePage();
+    const { auth, nominal } = props;
+    const path = url.split('?')[0];
 
     return (
         <div className="min-h-screen text-nm-cream">
-            <header className="sticky top-0 z-40 border-b border-nm-celadon/15 bg-nm-void/88 backdrop-blur">
-                <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3 sm:px-6">
+            <Head title={title} />
+            <header className="sticky top-0 z-40 border-b border-nm-celadon/15 bg-nm-void/90 backdrop-blur">
+                <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
                     <Link href="/admin/monitors" className="flex items-center gap-2 font-semibold tracking-tight">
-                        <img src="/images/logo.svg" alt="" className="h-7 w-7" />
-                        <span>{name || 'Nominal'}</span>
+                        <img src="/images/logo.svg" alt="" className="size-7" />
+                        <span>Nominal</span>
                     </Link>
-                    <nav className="hidden flex-1 items-center gap-1 lg:flex">
+                    <nav
+                        aria-label="Main"
+                        className="order-last -mx-1 flex w-full items-center gap-1 overflow-x-auto lg:order-none lg:mx-0 lg:w-auto lg:flex-1"
+                    >
                         {NAV.map((item) => {
-                            const active = path === item.href || path.startsWith(`${item.href}/`);
+                            const active = within(path, item.href);
                             return (
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    className={`rounded-md px-3 py-1.5 text-sm transition ${
+                                    aria-current={active ? 'page' : undefined}
+                                    className={`shrink-0 rounded-md px-3 py-1.5 text-sm transition ${
                                         active
-                                            ? 'bg-nm-celadon/18 text-nm-cream'
-                                            : 'text-nm-cream/70 hover:bg-nm-celadon/10 hover:text-nm-cream'
+                                            ? 'bg-nm-celadon/15 font-medium text-nm-cream'
+                                            : 'text-nm-cream/65 hover:bg-nm-celadon/8 hover:text-nm-cream'
                                     }`}
                                 >
                                     {item.label}
@@ -45,54 +133,69 @@ export default function AdminLayout({ children, title }: { children: ReactNode; 
                             );
                         })}
                     </nav>
-                    <div className="ml-auto flex items-center gap-3 text-sm text-nm-cream/70">
+                    <div className="ml-auto flex items-center gap-3 text-sm text-nm-cream/65">
                         {nominal.apiManaged && (
-                            <span className="rounded-full border border-nm-mist/40 px-2 py-0.5 text-xs text-nm-mist">
+                            <span className="rounded-md border border-nm-mist/40 px-2 py-0.5 text-xs text-nm-mist">
                                 API managed
                             </span>
                         )}
-                        {auth.user && <span className="hidden sm:inline">{auth.user.email}</span>}
+                        {auth.user && auth.interfaceAuth !== 'none' && (
+                            <span className="hidden sm:inline">{auth.user.email}</span>
+                        )}
                         {auth.interfaceAuth === 'login' && auth.user && (
                             <Link
                                 href="/admin/logout"
                                 method="post"
                                 as="button"
-                                className="nm-btn nm-btn-ghost !py-1.5 !text-sm"
+                                className="nm-btn nm-btn-ghost nm-btn-sm"
                             >
                                 Log out
                             </Link>
                         )}
                     </div>
                 </div>
-                <nav className="flex gap-1 overflow-x-auto border-t border-nm-celadon/10 px-4 py-2 lg:hidden">
-                    {NAV.map((item) => (
-                        <Link
-                            key={item.href}
-                            href={item.href}
-                            className="shrink-0 rounded-md px-3 py-1 text-sm text-nm-cream/80 hover:bg-nm-celadon/10"
-                        >
-                            {item.label}
-                        </Link>
-                    ))}
-                </nav>
             </header>
 
-            <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-                {title && (
-                    <div className="mb-6">
-                        <h1 className="text-3xl font-semibold tracking-tight text-nm-cream">{title}</h1>
-                    </div>
+            <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-8 sm:px-6">
+                {within(path, '/admin/settings') && (
+                    <nav aria-label="Settings" className="flex gap-5 overflow-x-auto border-b border-nm-celadon/15">
+                        {SETTINGS.map((item) => {
+                            const active =
+                                item.href === '/admin/settings' ? path === item.href : within(path, item.href);
+                            return (
+                                <Link
+                                    key={item.href}
+                                    href={item.href}
+                                    aria-current={active ? 'page' : undefined}
+                                    className={`shrink-0 border-b-2 pb-2.5 text-sm ${
+                                        active
+                                            ? 'border-nm-celadon font-medium'
+                                            : 'border-transparent text-nm-cream/60 hover:text-nm-cream'
+                                    }`}
+                                >
+                                    {item.label}
+                                </Link>
+                            );
+                        })}
+                    </nav>
                 )}
-                {toast && (
-                    <div
-                        className="mb-4 rounded-lg border border-nm-celadon/30 bg-nm-celadon/10 px-4 py-3 text-sm"
-                        role="status"
-                    >
-                        {toast}
+                <div className={`flex w-full flex-col gap-6 ${narrow ? 'max-w-4xl' : ''}`}>
+                    <div className="flex flex-wrap items-end justify-between gap-4">
+                        <div className="min-w-0">
+                            {back && (
+                                <Link href={back.href} className="nm-muted mb-2 inline-block text-sm hover:text-white">
+                                    ← {back.label}
+                                </Link>
+                            )}
+                            <h1 className="text-2xl font-semibold tracking-tight break-words">{title}</h1>
+                            {subtitle && <div className="nm-muted mt-2 text-sm">{subtitle}</div>}
+                        </div>
+                        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
                     </div>
-                )}
-                {children}
+                    {children}
+                </div>
             </main>
+            <Toaster />
         </div>
     );
 }

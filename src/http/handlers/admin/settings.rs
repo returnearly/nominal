@@ -1,65 +1,69 @@
-use laravel::auth::{Auth, Authenticated};
+use std::collections::HashMap;
+
+use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::Serialize;
 
+use super::{Choice, nominal_config, toast};
 use crate::actions::create_api_token;
 use crate::config::Nominal;
-use crate::http::handlers::admin::{interface_auth, require_admin};
-use crate::models::{NotificationChannel, PersonalAccessToken, Probe, User};
+use crate::models::{PersonalAccessToken, User};
 
-pub async fn index(auth: Auth<User>) -> laravel::Result<Page> {
-    let _user = require_admin(&auth).await?;
-    let config = laravel::config().section::<Nominal>().clone();
+#[derive(Serialize)]
+struct General {
+    interface_auth: &'static str,
+    operator_name: String,
+    operator_email: String,
+    api_managed: bool,
+    probe_region: String,
+    metrics_prefix: &'static str,
+}
 
-    let tokens = PersonalAccessToken::query()
+#[derive(Serialize)]
+struct TokenRow {
+    id: i64,
+    name: String,
+    user: Option<String>,
+    last_used_at: Option<Timestamp>,
+    created_at: Timestamp,
+}
+
+pub async fn index() -> laravel::Result<Page> {
+    let config = nominal_config();
+    let users = User::query().order_by(User::email.asc()).get().await?;
+    let emails: HashMap<i64, &str> = users.iter().map(|user| (user.id, user.email.as_str())).collect();
+
+    let tokens: Vec<TokenRow> = PersonalAccessToken::query()
         .order_by(PersonalAccessToken::created_at.desc())
+        .order_by(PersonalAccessToken::id.desc())
         .get()
-        .await?;
-    let channels = NotificationChannel::query()
-        .order_by(NotificationChannel::name.asc())
-        .get()
-        .await?;
-    let probes = Probe::query().order_by(Probe::name.asc()).get().await?;
-    let users = User::query().order_by(User::name.asc()).get().await?;
+        .await?
+        .into_iter()
+        .map(|token| TokenRow {
+            id: token.id,
+            user: emails.get(&token.tokenable_id).map(|email| (*email).to_string()),
+            name: token.name,
+            last_used_at: token.last_used_at,
+            created_at: token.created_at,
+        })
+        .collect();
+    let users: Vec<Choice> = users.into_iter().map(|user| Choice::new(user.id, user.email)).collect();
 
     Ok(inertia::render(
         "Settings/Index",
         props! {
-            general => serde_json::json!({
-                "interfaceAuth": interface_auth().as_str(),
-                "apiManaged": config.api_managed,
-                "probeRegion": config.probe_region,
-                "metricsPrefix": Nominal::METRICS_PREFIX,
-            }),
-            tokens => tokens.into_iter().map(|token| serde_json::json!({
-                "id": token.id.to_string(),
-                "name": token.name,
-                "last_used_at": token.last_used_at.map(|at| at.to_string()),
-                "created_at": token.created_at.to_string(),
-                "expires_at": token.expires_at.map(|at| at.to_string()),
-            })).collect::<Vec<_>>(),
-            channels => channels.into_iter().map(|channel| serde_json::json!({
-                "id": channel.id,
-                "name": channel.name,
-                "type": channel.channel_type.as_str(),
-                "destination": channel.destination(),
-                "minimum_open_seconds": channel.minimum_open_seconds,
-                "updated_at": channel.updated_at.to_string(),
-            })).collect::<Vec<_>>(),
-            probes => probes.into_iter().map(|probe| serde_json::json!({
-                "id": probe.id,
-                "slug": probe.slug,
-                "name": probe.name,
-                "queue": probe.queue,
-                "enabled": probe.enabled,
-                "is_default": probe.is_default,
-            })).collect::<Vec<_>>(),
-            users => users.into_iter().map(|user| serde_json::json!({
-                "id": user.id,
-                "name": user.name,
-                "email": user.email,
-                "created_at": user.created_at.to_string(),
-            })).collect::<Vec<_>>(),
+            general => General {
+                interface_auth: config.interface_auth.as_str(),
+                operator_name: config.operator_name,
+                operator_email: config.operator_email,
+                api_managed: config.api_managed,
+                probe_region: config.probe_region,
+                metrics_prefix: Nominal::METRICS_PREFIX,
+            },
+            tokens,
+            users,
         },
     ))
 }
@@ -69,28 +73,27 @@ pub async fn index(auth: Auth<User>) -> laravel::Result<Page> {
 pub struct CreateToken {
     #[validate(required, max_length(255))]
     name: String,
+    #[validate(exists(User::id), label = "user")]
+    user_id: Option<i64>,
 }
 
 pub async fn store_token(
     Authenticated(user): Authenticated<User>,
-    form: Valid<CreateToken>,
+    Valid(form): Valid<CreateToken>,
 ) -> laravel::Result<Redirect> {
-    let plain = create_api_token(&user, &form.name).await?;
+    let owner = match form.user_id {
+        Some(id) => User::find_or_fail(id).await?,
+        None => user,
+    };
+    let plain = create_api_token(&owner, &form.name).await?;
 
-    Ok(Redirect::to("/admin/settings").with("status", format!("Token created. Copy it now: {plain}")))
+    inertia::flash("token", plain)?;
+
+    Ok(redirect!(index))
 }
 
-pub async fn destroy_token(auth: Auth<User>, Params(id): Params<String>) -> laravel::Result<Redirect> {
-    let _user = require_admin(&auth).await?;
-    let token_id = id.parse::<i64>().map_err(|_| laravel::abort(404))?;
+pub async fn destroy_token(personal_access_token: PersonalAccessToken) -> laravel::Result<Redirect> {
+    personal_access_token.delete().await?;
 
-    if let Some(token) = PersonalAccessToken::query()
-        .filter(PersonalAccessToken::id.eq(token_id))
-        .first()
-        .await?
-    {
-        token.delete().await?;
-    }
-
-    Ok(Redirect::to("/admin/settings").with("status", "Token revoked."))
+    toast("Token revoked.", redirect!(index))
 }

@@ -1,46 +1,70 @@
-import { Head, router } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 
-import AdminLayout from '../../layouts/AdminLayout';
-import type { ScheduledReportRow } from '../../types';
+import { Action, Badge, DeleteAction, Pagination, RowActions, Table, Time } from '@/components/ui';
+import AdminLayout from '@/layouts/AdminLayout';
+import type { Paginated } from '@/types';
 
-export default function Index({ reports }: { reports: ScheduledReportRow[] }) {
+type Row = {
+    id: string;
+    name: string;
+    enabled: boolean;
+    cadence: string;
+    schedule: string;
+    scope: string;
+    recipients: string[];
+    next_run_at: string | null;
+    last_sent_at: string | null;
+    last_error: string | null;
+};
+
+export default function Index({ reports }: { reports: Paginated<Row> }) {
     return (
-        <AdminLayout title="Scheduled Reports">
-            <Head title="Scheduled Reports" />
-            <div className="nm-panel overflow-hidden rounded-xl">
-                <table className="min-w-full text-left text-sm">
-                    <thead className="text-xs uppercase tracking-wide text-nm-cream/45">
-                        <tr>
-                            <th className="px-4 py-2">Name</th>
-                            <th className="px-4 py-2">Cadence</th>
-                            <th className="px-4 py-2">Scope</th>
-                            <th className="px-4 py-2">Next run</th>
-                            <th className="px-4 py-2">Last error</th>
-                            <th className="px-4 py-2" />
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {reports.map((report) => (
-                            <tr key={report.id} className="border-t border-nm-celadon/10">
-                                <td className="px-4 py-2">{report.name}</td>
-                                <td className="px-4 py-2 uppercase">{report.cadence}</td>
-                                <td className="px-4 py-2 uppercase">{report.scope}</td>
-                                <td className="px-4 py-2 font-mono text-xs">{report.next_run_at ?? '—'}</td>
-                                <td className="px-4 py-2 text-nm-cream/70">{report.last_error ?? '—'}</td>
-                                <td className="px-4 py-2 text-right">
-                                    <button
-                                        type="button"
-                                        className="nm-btn nm-btn-ghost !py-1 !text-xs"
-                                        onClick={() => router.post(`/admin/scheduled-reports/${report.id}/send`)}
-                                    >
-                                        Send now
-                                    </button>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+        <AdminLayout
+            title="Scheduled reports"
+            actions={
+                <Link href="/admin/scheduled-reports/create" className="nm-btn nm-btn-primary">
+                    New report
+                </Link>
+            }
+        >
+            <Table columns={['Name', 'Schedule', 'Scope', 'To', 'Next', 'Last sent', '']} empty="No scheduled reports.">
+                {reports.data.map((report) => (
+                    <tr key={report.id}>
+                        <td>
+                            <Link href={`/admin/scheduled-reports/${report.id}/edit`} className="nm-link">
+                                {report.name}
+                            </Link>
+                            {report.last_error && (
+                                <div className="nm-error line-clamp-2 max-w-xs" title={report.last_error}>
+                                    {report.last_error}
+                                </div>
+                            )}
+                        </td>
+                        <td>{report.schedule}</td>
+                        <td>{report.scope}</td>
+                        <td>{report.recipients.join(', ')}</td>
+                        <td>
+                            {report.enabled ? <Time value={report.next_run_at} fallback="—" /> : <Badge>Off</Badge>}
+                        </td>
+                        <td>
+                            <Time value={report.last_sent_at} />
+                        </td>
+                        <RowActions>
+                            <Action
+                                small
+                                href={`/admin/scheduled-reports/${report.id}/send`}
+                                label="Send now"
+                                confirm={{
+                                    title: `Send ${report.name} now?`,
+                                    body: `This emails ${report.recipients.join(', ')} and keeps the regular schedule.`,
+                                }}
+                            />
+                            <DeleteAction small href={`/admin/scheduled-reports/${report.id}`} name={report.name} />
+                        </RowActions>
+                    </tr>
+                ))}
+            </Table>
+            <Pagination page={reports} />
         </AdminLayout>
     );
 }

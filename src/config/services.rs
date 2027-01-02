@@ -52,3 +52,30 @@ fn sample_rate_from_env(env: &Env) -> Option<f32> {
 fn traces_sample_rate_from_env(env: &Env) -> Option<f32> {
     rate(env, "SENTRY_TRACES_SAMPLE_RATE")
 }
+
+/// Where browsers reach Reverb, when that differs from the address the app publishes to.
+#[derive(Debug, Clone, Section)]
+pub struct ReverbClient {
+    #[env(with = reverb_host_from_env)]
+    pub host: Option<String>,
+    #[env(with = reverb_port_from_env)]
+    pub port: Option<u16>,
+    #[env(with = reverb_scheme_from_env)]
+    pub scheme: Option<String>,
+}
+
+fn reverb_client(env: &Env, name: &str) -> Option<String> {
+    filled(env, &format!("REVERB_CLIENT_{name}")).or_else(|| filled(env, &format!("VITE_REVERB_{name}")))
+}
+
+fn reverb_host_from_env(env: &Env) -> Option<String> {
+    reverb_client(env, "HOST")
+}
+
+fn reverb_port_from_env(env: &Env) -> Option<u16> {
+    reverb_client(env, "PORT")?.parse().ok()
+}
+
+fn reverb_scheme_from_env(env: &Env) -> Option<String> {
+    reverb_client(env, "SCHEME")
+}

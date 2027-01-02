@@ -1,3 +1,4 @@
+mod channel_test;
 mod channels;
 mod fields;
 mod monitor_alert;
@@ -7,6 +8,7 @@ mod web_push;
 use laravel::notification::Receives;
 use laravel::str::Uuid;
 
+pub use channel_test::ChannelTestNotification;
 pub use channels::{ChannelMail, MailContent, MailRoute, PagerDuty, WebPush, WebPushPayload, Webhook};
 pub use fields::{
     ChannelField, FieldKind, channel_fields, config_errors, is_email, normalize_config, typed_input_field,

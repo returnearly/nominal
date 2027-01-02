@@ -4,7 +4,7 @@ export default function Login() {
     return (
         <div className="flex min-h-screen items-center justify-center px-4">
             <Head title="Sign in" />
-            <div className="nm-panel w-full max-w-md rounded-2xl p-8">
+            <div className="nm-panel w-full max-w-md p-8">
                 <div className="mb-8 text-center">
                     <img src="/images/logo.svg" alt="Nominal" className="mx-auto h-12 w-12" />
                     <h1 className="mt-4 text-2xl font-semibold tracking-tight">Sign in to Nominal</h1>
@@ -22,7 +22,7 @@ export default function Login() {
                                     autoComplete="username"
                                     required
                                 />
-                                {errors.email && <span className="text-nm-down">{errors.email}</span>}
+                                {errors.email && <span className="nm-error block">{errors.email}</span>}
                             </label>
                             <label className="block space-y-1.5 text-sm">
                                 <span>Password</span>
@@ -33,7 +33,7 @@ export default function Login() {
                                     autoComplete="current-password"
                                     required
                                 />
-                                {errors.password && <span className="text-nm-down">{errors.password}</span>}
+                                {errors.password && <span className="nm-error block">{errors.password}</span>}
                             </label>
                             <label className="flex items-center gap-2 text-sm text-nm-cream/70">
                                 <input type="checkbox" name="remember" value="1" />

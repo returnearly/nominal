@@ -1,50 +1,89 @@
-import { Head, router } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 
-import AdminLayout from '../../layouts/AdminLayout';
-import type { MaintenanceRow } from '../../types';
+import { Action, Badge, DeleteAction, Pagination, RowActions, Table } from '@/components/ui';
+import AdminLayout from '@/layouts/AdminLayout';
+import { dateTime, plural } from '@/lib/format';
+import type { Paginated } from '@/types';
 
-export default function Index({ windows }: { windows: MaintenanceRow[] }) {
+type Row = {
+    id: string;
+    title: string;
+    message: string | null;
+    starts_at: string;
+    ends_at: string | null;
+    applies_to_all: boolean;
+    phase: string;
+    editable: boolean;
+    monitor_count: number;
+};
+
+const PHASES: Record<string, [string, string]> = {
+    active: ['Active', 'warning'],
+    scheduled: ['Scheduled', 'info'],
+    ended: ['Ended', 'gray'],
+    cancelled: ['Cancelled', 'gray'],
+};
+
+export default function Index({ windows }: { windows: Paginated<Row> }) {
     return (
-        <AdminLayout title="Maintenance">
-            <Head title="Maintenance" />
-            <div className="nm-panel overflow-hidden rounded-xl">
-                <table className="min-w-full text-left text-sm">
-                    <thead className="text-xs uppercase tracking-wide text-nm-cream/45">
-                        <tr>
-                            <th className="px-4 py-2">Title</th>
-                            <th className="px-4 py-2">Phase</th>
-                            <th className="px-4 py-2">Starts</th>
-                            <th className="px-4 py-2">Ends</th>
-                            <th className="px-4 py-2">Monitors</th>
-                            <th className="px-4 py-2" />
+        <AdminLayout
+            title="Maintenance"
+            actions={
+                <Link href="/admin/maintenance/create" className="nm-btn nm-btn-primary">
+                    New window
+                </Link>
+            }
+        >
+            <Table columns={['Title', 'Phase', 'Monitors', 'Starts', 'Ends', '']} empty="No maintenance windows.">
+                {windows.data.map((window) => {
+                    const base = `/admin/maintenance/${window.id}`;
+                    const [label, color] = PHASES[window.phase] ?? [window.phase, 'gray'];
+                    return (
+                        <tr key={window.id}>
+                            <td>
+                                {window.editable ? (
+                                    <Link href={`${base}/edit`} className="nm-link">
+                                        {window.title}
+                                    </Link>
+                                ) : (
+                                    <span className="font-semibold">{window.title}</span>
+                                )}
+                                {window.message && (
+                                    <div className="nm-muted line-clamp-1 text-xs">{window.message}</div>
+                                )}
+                            </td>
+                            <td>
+                                <Badge color={color}>{label}</Badge>
+                            </td>
+                            <td className="whitespace-nowrap">
+                                {window.applies_to_all ? 'All monitors' : plural(window.monitor_count, 'monitor')}
+                            </td>
+                            <td className="whitespace-nowrap">{dateTime(window.starts_at)}</td>
+                            <td className="whitespace-nowrap">
+                                {window.ends_at ? dateTime(window.ends_at) : 'Until ended'}
+                            </td>
+                            <RowActions>
+                                {window.editable && (
+                                    <Action
+                                        small
+                                        href={`${base}/end`}
+                                        label={window.phase === 'scheduled' ? 'Cancel window' : 'End now'}
+                                        confirm={{
+                                            title:
+                                                window.phase === 'scheduled'
+                                                    ? `Cancel ${window.title}?`
+                                                    : `End ${window.title}?`,
+                                            body: 'The window stays in the list for reference.',
+                                        }}
+                                    />
+                                )}
+                                <DeleteAction small href={base} name={window.title} />
+                            </RowActions>
                         </tr>
-                    </thead>
-                    <tbody>
-                        {windows.map((windowRow) => (
-                            <tr key={windowRow.id} className="border-t border-nm-celadon/10">
-                                <td className="px-4 py-2">{windowRow.title}</td>
-                                <td className="px-4 py-2 uppercase">{windowRow.phase}</td>
-                                <td className="px-4 py-2 font-mono text-xs">{windowRow.starts_at}</td>
-                                <td className="px-4 py-2 font-mono text-xs">{windowRow.ends_at}</td>
-                                <td className="px-4 py-2">
-                                    {windowRow.applies_to_all ? 'All' : windowRow.monitor_count}
-                                </td>
-                                <td className="px-4 py-2 text-right">
-                                    {(windowRow.phase === 'active' || windowRow.phase === 'scheduled') && (
-                                        <button
-                                            type="button"
-                                            className="nm-btn nm-btn-ghost !py-1 !text-xs"
-                                            onClick={() => router.post(`/admin/maintenance/${windowRow.id}/end`)}
-                                        >
-                                            End
-                                        </button>
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+                    );
+                })}
+            </Table>
+            <Pagination page={windows} />
         </AdminLayout>
     );
 }

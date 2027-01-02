@@ -57,7 +57,7 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
             None => None,
         };
 
-        save(input, monitor).await
+        Box::pin(save(input, monitor)).await
     })
     .await
 }
@@ -328,7 +328,7 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
         }
     }
 
-    dispatch_monitor_check(&mut monitor, true).await?;
+    Box::pin(dispatch_monitor_check(&mut monitor, true)).await?;
 
     Ok(monitor)
 }
