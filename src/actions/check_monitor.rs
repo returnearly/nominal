@@ -49,7 +49,7 @@ impl Default for CheckTransports {
             postgres: Arc::new(SqlxPostgresTransport),
             certificates: Arc::new(DialerCertificateReader::new(dialer)),
             domains: Arc::new(RdapThenWhoisDomainExpirationReader::default()),
-            proxy: ProxyConfig::from_env(),
+            proxy: ProxyConfig::default(),
         }
     }
 }
@@ -130,5 +130,8 @@ impl CheckMonitor {
 /// Jobs inject the checker, so tests can swap in one built from fake transports.
 #[singleton]
 async fn check_monitor() -> laravel::Result<CheckMonitor> {
-    Ok(CheckMonitor::default())
+    Ok(CheckMonitor::new(CheckTransports {
+        proxy: ProxyConfig::current(),
+        ..CheckTransports::default()
+    }))
 }

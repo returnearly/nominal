@@ -622,3 +622,56 @@ async fn handle_loads_conditions_in_sort_order(_app: Application) -> laravel::Re
 
     Ok(())
 }
+
+#[laravel::test]
+async fn reads_only_the_start_of_oversized_bodies(_app: Application) {
+    let limit = app::checking::MAX_BODY_BYTES;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\nstart{}end",
+        limit + 8,
+        "x".repeat(limit)
+    );
+    let (base, _) = http_server(vec![("/", response.leak())]).await;
+
+    let (result, _) = probe(&monitor(MonitorType::Http, &base).await, &["[STATUS] == 200"]).await;
+
+    assert!(result.success, "{:?}", result.message);
+    let body = result.response_body.unwrap();
+    assert_eq!(body.len(), limit);
+    assert!(body.starts_with("start"));
+}
+
+/// Answers only once the server has accepted the HTTP connection, and tells it to go on.
+struct Rendezvous(Arc<tokio::sync::Barrier>);
+
+#[async_trait]
+impl TlsCertificateReader for Rendezvous {
+    async fn expires_at(&self, _: &str, _: u16, _: Duration, _: Option<&str>) -> Option<Timestamp> {
+        self.0.wait().await;
+        Some(in_seconds(86_400 * 30))
+    }
+}
+
+#[laravel::test]
+async fn reads_the_certificate_alongside_the_request(_app: Application) {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = format!("https://{}", listener.local_addr().unwrap());
+    let server = barrier.clone();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        server.wait().await;
+        drop(socket);
+    });
+    let checker = CheckMonitor::new(CheckTransports {
+        certificates: Arc::new(Rendezvous(barrier)),
+        ..CheckTransports::default()
+    });
+    let monitor = monitor(MonitorType::Http, &target).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(5), checker.probe(&monitor, &[]))
+        .await
+        .expect("the certificate read runs during the request");
+
+    assert!(result.certificate_expires_at.is_some());
+}

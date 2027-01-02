@@ -35,7 +35,8 @@ sqlx = { version = "0.9", default-features = false, features = [
     "uuid",
 ] }
 tracing = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks", "gzip", "stream"] }
+# Shares the framework's HTTP stack. `socks` also applies to webhooks sent through it.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "gzip"] }
 tokio-rustls = "0.26"
 rustls = { version = "0.23", features = ["ring"] }
 webpki-roots = "0.26"

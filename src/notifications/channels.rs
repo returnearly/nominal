@@ -176,7 +176,7 @@ fn sender(channel: &NotificationChannel) -> Option<Address> {
 /// A JSON request through the process-wide outbound proxy, as PHP's `OutboundHttp::json` sends.
 fn outbound(request: PendingRequest) -> PendingRequest {
     let request = request.accept_json();
-    let config = ProxyConfig::from_env();
+    let config = ProxyConfig::current();
     let (http, https) = config.resolved();
 
     if http.is_none() && https.is_none() {

@@ -1,5 +1,6 @@
 use laravel::config::{Env, Section};
 
+use crate::checking::ProxyConfig;
 use crate::enums::InterfaceAuth;
 
 /// Nominal's own settings: how people reach the admin, where this process probes from, and the
@@ -20,21 +21,11 @@ pub struct Nominal {
     #[env("INTERFACE_OPERATOR_NAME", default = "Operator")]
     pub operator_name: String,
     #[env(with = proxy_from_env)]
-    pub proxy: Proxy,
+    pub proxy: ProxyConfig,
 }
 
 impl Nominal {
     pub const METRICS_PREFIX: &str = "nominal_";
-}
-
-/// The outbound proxy settings, each read from its uppercase variable or its lowercase twin.
-#[derive(Debug, Clone, Default)]
-pub struct Proxy {
-    pub url: Option<String>,
-    pub http: Option<String>,
-    pub https: Option<String>,
-    pub all: Option<String>,
-    pub no: Option<String>,
 }
 
 /// Cloudflare Access settings for `INTERFACE_AUTH=cloudflare`.
@@ -85,18 +76,28 @@ fn cloudflare_enabled_from_env(env: &Env) -> Option<bool> {
         .or_else(|| Some(interface_auth_from_env(env)? == InterfaceAuth::Cloudflare))
 }
 
-fn proxy_from_env(env: &Env) -> Option<Proxy> {
+fn proxy_from_env(env: &Env) -> Option<ProxyConfig> {
     let first = |names: &[&str]| {
         names
             .iter()
             .find_map(|name| env.get::<String>(name).filter(|value| !value.trim().is_empty()))
+            .map(|value| value.trim().to_string())
     };
 
-    Some(Proxy {
+    Some(ProxyConfig {
         url: first(&["NOMINAL_PROXY_URL"]),
         http: first(&["HTTP_PROXY", "http_proxy"]),
         https: first(&["HTTPS_PROXY", "https_proxy"]),
         all: first(&["ALL_PROXY", "all_proxy", "SOCKS_PROXY", "socks_proxy"]),
-        no: first(&["NO_PROXY", "no_proxy"]),
+        no: first(&["NO_PROXY", "no_proxy"])
+            .map(|hosts| {
+                hosts
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }

@@ -11,6 +11,7 @@ use super::EvaluateCheckConditions;
 use crate::checking::dialer::family_allows;
 use crate::checking::url_parts::{parse_url, unbracket};
 use crate::checking::{ProbeResult, ProxyConfig, TlsCertificateReader, elapsed_ms, strip_os_error};
+use crate::checking::{http_client, read_body};
 use crate::conditions::CheckContext;
 use crate::enums::IpFamily;
 use crate::models::Monitor;
@@ -46,11 +47,14 @@ impl CheckHttp {
     }
 
     pub async fn handle(&self, monitor: &Monitor, expressions: &[String]) -> ProbeResult {
-        let started = Instant::now();
-        let response = self.request(monitor).await;
-        let latency_ms = elapsed_ms(started);
+        let request = async {
+            let started = Instant::now();
+            let response = self.request(monitor).await;
 
-        let certificate_expires_at = self.certificate_expiry(monitor).await;
+            (response, elapsed_ms(started))
+        };
+        let ((response, latency_ms), certificate_expires_at) =
+            laravel::task::join!(request, self.certificate_expiry(monitor));
 
         let (response, error) = match response {
             Ok(response) => (Some(response), None),
@@ -118,7 +122,7 @@ impl CheckHttp {
             Some(location) => absolute_url(&location, response.url()),
             None => effective,
         };
-        let bytes = response.bytes().await.map_err(|error| error_message(&error))?;
+        let bytes = read_body(response).await.map_err(|error| error_message(&error))?;
 
         Ok(HttpResponse {
             status,
@@ -130,7 +134,7 @@ impl CheckHttp {
 
     fn client(&self, monitor: &Monitor) -> reqwest::Result<Client> {
         let timeout = super::timeout(monitor);
-        let mut builder = Client::builder()
+        let mut builder = http_client(monitor.verify_tls)
             .timeout(timeout)
             .connect_timeout(timeout)
             .redirect(if monitor.follow_redirects {
@@ -138,12 +142,10 @@ impl CheckHttp {
             } else {
                 Policy::none()
             })
-            .danger_accept_invalid_certs(!monitor.verify_tls)
-            .use_rustls_tls()
             .no_proxy();
 
         if monitor.ip_family != IpFamily::Any {
-            builder = builder.dns_resolver(Arc::new(FamilyResolver(monitor.ip_family)));
+            builder = builder.dns_resolver(FamilyResolver(monitor.ip_family));
         }
 
         for proxy in self.proxies(monitor)? {

@@ -15,7 +15,7 @@ pub struct ProxyUrl {
     pub password: Option<String>,
 }
 
-/// The process-wide proxy settings used by HTTP checks when a monitor has no proxy of its own.
+/// The process-wide proxy settings for webhooks, and for HTTP checks without a proxy of their own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProxyConfig {
     pub url: Option<String>,
@@ -107,31 +107,12 @@ fn default_port(scheme: &str) -> u16 {
 }
 
 impl ProxyConfig {
-    /// Read the same variables as PHP's `config('nominal.proxy')`.
-    pub fn from_env() -> Self {
-        let env = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| std::env::var(name).ok().filter(|value| !value.trim().is_empty()))
-                .map(|value| value.trim().to_string())
-        };
-
-        Self {
-            url: env(&["NOMINAL_PROXY_URL"]),
-            http: env(&["HTTP_PROXY", "http_proxy"]),
-            https: env(&["HTTPS_PROXY", "https_proxy"]),
-            all: env(&["ALL_PROXY", "all_proxy", "SOCKS_PROXY", "socks_proxy"]),
-            no: env(&["NO_PROXY", "no_proxy"])
-                .map(|hosts| {
-                    hosts
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|host| !host.is_empty())
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default(),
-        }
+    /// The settings from the running application's `Nominal` config.
+    pub fn current() -> Self {
+        laravel::config()
+            .section::<crate::config::nominal::Nominal>()
+            .proxy
+            .clone()
     }
 
     /// The proxies for `http://` and `https://` requests respectively, mirroring `ProxyUrl::guzzleFromConfig()`.

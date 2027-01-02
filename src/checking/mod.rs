@@ -7,6 +7,7 @@ pub(crate) mod dialer;
 mod dns;
 mod dns_message;
 mod domain_expiration;
+mod http;
 mod outcome;
 mod payload;
 mod ping;
@@ -17,6 +18,9 @@ mod redis_protocol;
 mod socket;
 mod socket_address;
 mod tls;
+
+pub use http::MAX_BODY_BYTES;
+pub(crate) use http::{http_client, read_body};
 pub(crate) mod url_parts;
 mod websocket;
 mod whois;

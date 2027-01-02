@@ -81,9 +81,19 @@ pub trait JsonClient: Send + Sync {
     async fn get_json(&self, url: &str, timeout: Duration) -> Option<Value>;
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ReqwestJsonClient {
     client: reqwest::Client,
+}
+
+impl Default for ReqwestJsonClient {
+    fn default() -> Self {
+        Self {
+            client: super::http_client(true)
+                .build()
+                .expect("the HTTP client configuration is valid"),
+        }
+    }
 }
 
 #[async_trait]
@@ -103,9 +113,7 @@ impl JsonClient for ReqwestJsonClient {
             return None;
         }
 
-        response
-            .json::<Value>()
-            .await
+        serde_json::from_slice::<Value>(&super::read_body(response).await.ok()?)
             .ok()
             .filter(|decoded| decoded.is_object() || decoded.is_array())
     }
