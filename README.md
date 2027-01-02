@@ -184,7 +184,7 @@ Live events are broadcast on:
 - `private-monitors`
 - `private-monitors.{uuid}`
 
-Payloads: `MonitorStatusUpdated`, `CheckCompleted`. `/broadcasting/auth` accepts the admin session.
+Payloads: `MonitorStatusUpdated`, `CheckCompleted`. Authenticate `/broadcasting/auth` with the admin session or the same bearer token used for GraphQL. Requests with a bearer token need no CSRF token.
 
 Public status pages keep a meta refresh (`refresh_seconds`) — they are unauthenticated, so they do not use the private monitor channels.
 
@@ -247,11 +247,13 @@ The admin is on [http://localhost:8000](http://localhost:8000) (container port 8
 
 The worker, scheduler, and Reverb use the same image with different scripts from `deploy/railway/`. Set `NOMINAL_PROCESS` to `web`, `worker`, `scheduler`, or `reverb` so the health check fits the process. Extra regional workers copy `worker` and change `PROBE_REGION`.
 
-Production images (`linux/amd64` and `linux/arm64`) are published to the GitHub Container Registry on every push to `master` (`latest`) and on version tags:
+Production images (`linux/amd64` and `linux/arm64`) are published to the GitHub Container Registry on every push to `master` and on version tags:
 
 ```bash
-docker pull ghcr.io/returnearly/nominal:latest
+docker pull ghcr.io/returnearly/nominal:next
 ```
+
+Upgrading from the PHP image can't be reversed, so pushes to `master` publish `next` and `sha-*` tags only. `latest` and `master` keep pointing at the PHP image until the `NOMINAL_PUBLISH_LATEST` Actions variable is set to `true` and the `docker` workflow runs again.
 
 The package is public. If the first publish lands as private, set visibility to **Public** once under the repo's Packages settings.
 
@@ -273,14 +275,22 @@ Ping checks fall back to TCP. Railway containers have no raw ICMP socket.
 
 ## Upgrading from the PHP version
 
-The Rust app runs on an existing PostgreSQL or SQLite database. Users, passwords, API tokens, monitors, and encrypted settings carry over.
+The Rust app runs on an existing PostgreSQL, MySQL, or SQLite database. Users, passwords, API tokens, monitors, and encrypted settings carry over.
 
 1. Back up the database. The migration can't be reversed.
 2. Stop the PHP workers and scheduler.
 3. Keep the same `APP_KEY`, which decrypts stored headers and channel settings.
-4. Move `DB_URL` (or the separate `DB_*` values) to `DATABASE_URL` and remove `DB_CONNECTION`. Move `REDIS_*` to `REDIS_URL`, and set `LOG_CHANNEL=stderr`.
-5. Point start commands at `/app/deploy/railway/` instead of `/var/www/html/deploy/railway/`. On Railway, reapply `.railway/railway.ts`.
-6. Run `nominal migrate --force`.
+4. Start the new image, or run `nominal migrate --force` outside Docker.
+
+Existing settings and start commands keep working:
+
+- `DB_URL`, or `DB_CONNECTION` with `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_SSLMODE`, and `DB_SOCKET`, is used when `DATABASE_URL` is unset. A SQLite file must already exist.
+- `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, and `REDIS_PASSWORD` are used when `REDIS_URL` is unset.
+- `LOG_CHANNEL=stack` expands `LOG_STACK`. `single` logs to daily files, and channels such as `syslog` or `slack` log to stderr.
+- `CACHE_STORE` and `SESSION_DRIVER` still default to `database`.
+- `/var/www/html` points at `/app`, and `php artisan` runs the matching `nominal` command. A `php artisan queue:work` command that listens to a `checks.*` queue also takes `heartbeats` and `alerts`. `AUTORUN_ENABLED=true` still migrates before the web server starts.
+
+Move to `DATABASE_URL`, `REDIS_URL`, and the scripts in `/app/deploy/railway/` when convenient. On Railway, reapply `.railway/railway.ts`.
 
 The migration recreates the queue, cache, and session tables, so queued jobs, failed jobs, cached values, and sessions are dropped and everyone signs in again.
 
@@ -290,6 +300,7 @@ The migration recreates the queue, cache, and session tables, so queued jobs, fa
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 DATABASE_URL=postgres://postgres:password@127.0.0.1:5432/laravel cargo test
+DATABASE_URL=mysql://root:password@127.0.0.1:3306/laravel cargo test
 npm run types:check
 npm run check
 npm run build

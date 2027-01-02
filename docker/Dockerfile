@@ -86,7 +86,8 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 \
     CMD ["sh", "/app/deploy/railway/healthcheck.sh"]
 
-CMD ["nominal"]
+# Serves the web app, migrating first when `AUTORUN_ENABLED=true` as the PHP image did.
+CMD ["sh", "/app/deploy/artisan.sh", "artisan", "serve"]
 
 FROM runtime AS development
 
