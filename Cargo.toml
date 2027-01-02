@@ -44,7 +44,7 @@ x509-parser = "0.17"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 surge-ping = "0.8"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
-web-push = { version = "0.10", default-features = false }
+web-push = { version = "0.11", default-features = false }
 p256 = "0.13"
 async-graphql = { version = "7", features = ["chrono", "uuid"] }
 jsonwebtoken = "9"
