@@ -5,11 +5,6 @@ use crate::enums::MonitorStatus;
 use crate::models::{CheckResult, Monitor};
 
 #[derive(Event)]
-pub struct ExampleEvent {
-    pub id: u64,
-}
-
-#[derive(Event)]
 #[event(broadcast(private = "monitors", private = "monitors.{monitor_id}", immediately))]
 pub struct CheckCompleted {
     pub id: Uuid,

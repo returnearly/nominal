@@ -1,4 +1,3 @@
-mod inspire;
 mod nominal;
 
 use laravel::schedule::{self, Schedule};
