@@ -62,14 +62,16 @@ pub async fn record(monitor: &Monitor, probe: Option<&Probe>, result: &ProbeResu
     let mut with_success = labels.clone();
     with_success.insert("success", result.success.to_string());
 
-    increment(&metric("results_total"), &with_success, 1).await?;
-    gauge(&metric("monitor_up"), &labels, i64::from(result.success)).await?;
+    let mut series = vec![
+        increment_value(&metric("results_total"), &with_success, 1).await?,
+        gauge_value(&metric("monitor_up"), &labels, i64::from(result.success)).await?,
+    ];
 
     if let Some(latency) = result.latency_ms {
-        gauge(&metric("check_latency_ms"), &labels, latency).await?;
+        series.push(gauge_value(&metric("check_latency_ms"), &labels, latency).await?);
     }
 
-    Ok(())
+    index(series).await
 }
 
 fn metric(name: &str) -> String {
@@ -77,27 +79,58 @@ fn metric(name: &str) -> String {
 }
 
 pub async fn increment(name: &str, labels: &Labels, by: i64) -> laravel::Result<()> {
-    let key = series_key(SeriesType::Counter, name, labels);
-    cache::increment_or_add(&key, by, FOREVER).await?;
-
-    index(key, SeriesType::Counter, name, labels).await
+    index(vec![increment_value(name, labels, by).await?]).await
 }
 
 pub async fn gauge(name: &str, labels: &Labels, value: impl Into<serde_json::Number>) -> laravel::Result<()> {
+    index(vec![gauge_value(name, labels, value).await?]).await
+}
+
+type Entry = (String, SeriesMeta);
+
+async fn increment_value(name: &str, labels: &Labels, by: i64) -> laravel::Result<Entry> {
+    let key = series_key(SeriesType::Counter, name, labels);
+    cache::increment_or_add(&key, by, FOREVER).await?;
+
+    Ok((key, meta(SeriesType::Counter, name, labels)))
+}
+
+async fn gauge_value(name: &str, labels: &Labels, value: impl Into<serde_json::Number>) -> laravel::Result<Entry> {
     let key = series_key(SeriesType::Gauge, name, labels);
     cache::put(&key, Value::Number(value.into()), FOREVER).await?;
 
-    index(key, SeriesType::Gauge, name, labels).await
+    Ok((key, meta(SeriesType::Gauge, name, labels)))
+}
+
+fn meta(series_type: SeriesType, name: &str, labels: &Labels) -> SeriesMeta {
+    SeriesMeta {
+        series_type,
+        name: name.to_string(),
+        labels: labels
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone()))
+            .collect(),
+    }
+}
+
+async fn load_index() -> laravel::Result<BTreeMap<String, SeriesMeta>> {
+    Ok(cache::get::<BTreeMap<String, SeriesMeta>>(INDEX_KEY)
+        .await?
+        .unwrap_or_default())
 }
 
 pub async fn all() -> laravel::Result<Vec<Series>> {
-    let index = cache::get::<BTreeMap<String, SeriesMeta>>(INDEX_KEY)
-        .await?
-        .unwrap_or_default();
+    let index = load_index().await?;
     let mut series = Vec::with_capacity(index.len());
 
-    for (key, meta) in index {
-        let Some(value) = cache::get::<Value>(&key).await? else {
+    if index.is_empty() {
+        return Ok(series);
+    }
+
+    let values = cache::many::<Value>(index.keys()).await?;
+
+    for (meta, value) in index.into_values().zip(values) {
+        let Some(value) = value else {
             continue;
         };
 
@@ -150,30 +183,24 @@ fn series_key(series_type: SeriesType, name: &str, labels: &Labels) -> String {
     format!("nominal:metrics:{}:{name}:{digest}", series_type.as_str())
 }
 
-/// Only a new series rewrites the index, under a lock so concurrent checks don't drop entries.
-async fn index(key: String, series_type: SeriesType, name: &str, labels: &Labels) -> laravel::Result<()> {
-    let known = cache::get::<BTreeMap<String, SeriesMeta>>(INDEX_KEY).await?;
+/// Checks in one process queue here, which is far cheaper than polling the shared cache lock.
+static INDEX_WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    if known.is_some_and(|index| index.contains_key(&key)) {
+/// Only new series rewrite the index, under a lock so concurrent checks don't drop entries.
+async fn index(entries: Vec<Entry>) -> laravel::Result<()> {
+    let missing = |known: &BTreeMap<String, SeriesMeta>| entries.iter().any(|(key, _)| !known.contains_key(key));
+
+    if !missing(&load_index().await?) {
         return Ok(());
     }
 
-    let meta = SeriesMeta {
-        series_type,
-        name: name.to_string(),
-        labels: labels
-            .iter()
-            .map(|(name, value)| ((*name).to_string(), value.clone()))
-            .collect(),
-    };
+    let _writer = INDEX_WRITER.lock().await;
 
     cache::lock("nominal:metrics:index-lock", Duration::from_secs(10))?
-        .block(Duration::from_secs(5))
+        .block(Duration::from_secs(10))
         .get(async || {
-            let mut index = cache::get::<BTreeMap<String, SeriesMeta>>(INDEX_KEY)
-                .await?
-                .unwrap_or_default();
-            index.insert(key, meta);
+            let mut index = load_index().await?;
+            index.extend(entries);
             cache::put(INDEX_KEY, &index, FOREVER).await?;
 
             Ok(())
