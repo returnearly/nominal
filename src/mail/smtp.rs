@@ -156,7 +156,7 @@ impl Transport for SmtpTransport {
 }
 
 fn lettre_address(address: &Address) -> laravel::Result<lettre::Address> {
-    Ok(address.clone().into_ascii().email().parse::<lettre::Address>()?)
+    Ok(address.email().parse::<lettre::Address>()?)
 }
 
 fn app_host() -> Option<String> {
