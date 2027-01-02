@@ -566,3 +566,62 @@ async fn the_schema_matches_lighthouse_names() {
         assert!(sdl.contains(expected), "missing {expected:?} in\n{sdl}");
     }
 }
+
+#[laravel::test]
+async fn clearing_statistics_resets_history_and_alerting(app: Application) -> laravel::Result<()> {
+    use app::actions::{pause_monitor, record_check_result};
+    use app::checking::ProbeResult;
+    use app::enums::{AggregateGranularity, MonitorStatus};
+    use app::models::{CheckAggregate, MonitorNotificationChannel};
+
+    let _queue = queue::fake();
+    let token = token().await?;
+    let mut monitor = create!(Monitor {
+        name: "API",
+        monitor_type: MonitorType::Http,
+        target: "https://example.com",
+    })
+    .await?;
+    let channel = create!(NotificationChannel {
+        name: "Ops",
+        channel_type: NotificationChannelType::Webhook,
+        config: r#"{"url":"https://example.com/hook"}"#,
+    })
+    .await?;
+    monitor
+        .notification_channels()
+        .attach((
+            &channel,
+            laravel::model::joined!(MonitorNotificationChannel { failure_threshold: 1 }),
+        ))
+        .await?;
+    record_check_result(&mut monitor, None, &ProbeResult::default()).await?;
+    create!(CheckAggregate {
+        monitor_id: monitor.id,
+        period_start: laravel::now(),
+        granularity: AggregateGranularity::Hour,
+        down_count: 1,
+    })
+    .await?;
+    assert!(monitor.notification_channels().joined().get().await?[0].join.triggered);
+
+    let mutation = "mutation ($id: ID!) { clearMonitorStatistics(monitorId: $id) { status } }";
+    let variables = json!({ "id": monitor.id.to_string() });
+    let response = graphql(&app, &token, mutation, variables.clone()).await;
+    assert_eq!(response["data"]["clearMonitorStatistics"]["status"], "Pending");
+
+    let mut fresh = Monitor::find_or_fail(monitor.id).await?;
+    assert_eq!(fresh.consecutive_failures, 0);
+    assert!(fresh.last_checked_at.is_none());
+    assert_eq!(fresh.check_results().count().await?, 0);
+    assert_eq!(fresh.check_aggregates().count().await?, 0);
+
+    let pivot = fresh.notification_channels().joined().get().await?.remove(0).join;
+    assert!(!pivot.triggered && pivot.triggered_at.is_none() && pivot.last_notified_at.is_none());
+
+    pause_monitor(&mut fresh).await?;
+    graphql(&app, &token, mutation, variables).await;
+    assert_eq!(Monitor::find_or_fail(monitor.id).await?.status, MonitorStatus::Paused);
+
+    Ok(())
+}

@@ -219,3 +219,16 @@ fn records_actual_values_in_the_stored_shape() {
     assert_eq!(status.to_result().actual, json!(200));
     assert!(status.to_result().passed);
 }
+
+#[test]
+fn matches_patterns_in_bodies_longer_than_4096_bytes() {
+    let body = format!("{}Welcome CAFÉ{}", "x".repeat(5000), "y".repeat(800));
+    let context = with_body(Value::String(body));
+
+    for pattern in ["*Welcome*", "*welcome*", "*W?lcome*", "*café*", "xxx*", "*yyy"] {
+        assert!(evaluate(&format!("[BODY] == pat({pattern})"), &context), "{pattern}");
+    }
+
+    assert!(!evaluate("[BODY] == pat(*goodbye*)", &context));
+    assert!(evaluate("[BODY] != pat(*goodbye*)", &context));
+}

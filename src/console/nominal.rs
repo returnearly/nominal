@@ -105,3 +105,19 @@ async fn ready(console: &mut Console) -> laravel::Result<u8> {
 
     Ok(0)
 }
+
+/// Send a test error to Sentry
+#[command("sentry:test")]
+async fn sentry_test(console: &mut Console) -> laravel::Result<u8> {
+    if !crate::reporting::is_enabled() {
+        console.error("Sentry is off. Set SENTRY_LARAVEL_DSN to turn it on.");
+
+        return Ok(1);
+    }
+
+    crate::reporting::report(&laravel::Error::msg("This is a test error sent from Nominal."));
+    crate::reporting::flush();
+    console.info("Sent a test error to Sentry.");
+
+    Ok(0)
+}

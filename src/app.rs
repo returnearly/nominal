@@ -2,6 +2,7 @@ use laravel::config::mail::MailerConfig;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use crate::config::services::Sentry;
 use crate::http::middleware::{HandleInertiaRequests, restrict_status_page_host};
 use crate::mail::{SmtpMailer, SmtpSettings, SmtpTransport};
 use crate::models::User;
@@ -16,7 +17,27 @@ pub fn configure() -> ApplicationBuilder {
         .with_config(|config, _env| {
             config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
         })
+        .with_logging(|logging, config| {
+            let sentry = config.section::<Sentry>();
+
+            if sentry.dsn.is_some() && sentry.traces_sample_rate.is_some() {
+                use tracing_subscriber::Layer;
+
+                logging.layer(
+                    sentry::integrations::tracing::SpanLayer::new()
+                        .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG),
+                );
+            }
+        })
+        .with_errors(|errors, config| {
+            if config.section::<Sentry>().dsn.is_some() {
+                errors.capture_backtraces(true).report_all(crate::reporting::report);
+            }
+        })
+        .booted(|app| async move { app.resolve::<crate::reporting::Reporter>().await.map(drop) })
         .with_services(|app| {
+            app.singleton(|app| async move { Ok(crate::reporting::start(app.config().section::<Sentry>())) });
+
             app.mail().extend("smtp", async |app, _mailer| {
                 let mailer = app.config().section::<SmtpMailer>();
 

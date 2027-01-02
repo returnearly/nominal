@@ -202,6 +202,13 @@ impl Mutation {
         Ok(Monitor(monitor))
     }
 
+    async fn clear_monitor_statistics(&self, monitor_id: ID) -> Result<Monitor> {
+        let mut monitor = monitor(&monitor_id).await.resolve()?;
+        actions::clear_monitor_statistics(&mut monitor).await.resolve()?;
+
+        Ok(Monitor(monitor))
+    }
+
     async fn create_scheduled_report(&self, input: CreateScheduledReportInput) -> Result<ScheduledReport> {
         let report = actions::save_scheduled_report(input.into(), None).await.resolve()?;
 

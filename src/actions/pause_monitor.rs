@@ -54,3 +54,51 @@ async fn broadcast_status(monitor: &Monitor, previous: MonitorStatus) {
         laravel::report(error);
     }
 }
+
+/// Deletes a monitor's history and resets its counters and alerting state. A monitor that was up
+/// or down goes back to pending; a paused one stays paused.
+pub async fn clear_monitor_statistics(monitor: &mut Monitor) -> laravel::Result<()> {
+    let id = monitor.id;
+
+    let (fresh, previous) = laravel::db::transaction(async |_| {
+        let mut monitor = Monitor::lock(id).await?;
+        let previous = monitor.status;
+
+        monitor.check_results().delete().await?;
+        monitor.check_aggregates().delete().await?;
+
+        let cleared = crate::jobs::AlertState {
+            triggered: false,
+            triggered_at: None,
+            last_notified_at: None,
+        };
+        for channel in monitor.notification_channels().get().await? {
+            cleared.write(&monitor, &channel).await?;
+        }
+
+        let (status, last_status_changed_at) = match previous {
+            MonitorStatus::Up | MonitorStatus::Down => (MonitorStatus::Pending, Some(laravel::now().timestamp())),
+            status => (status, monitor.last_status_changed_at),
+        };
+
+        update!(monitor {
+            consecutive_successes: 0,
+            consecutive_failures: 0,
+            last_checked_at: None::<laravel::time::Timestamp>,
+            status,
+            last_status_changed_at,
+        })
+        .await?;
+
+        Ok((monitor, previous))
+    })
+    .await?;
+
+    *monitor = fresh;
+
+    if monitor.status != previous {
+        broadcast_status(monitor, previous).await;
+    }
+
+    Ok(())
+}

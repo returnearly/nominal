@@ -58,7 +58,7 @@ pub use maintenance_windows::{
     MaintenanceWindowInput, cancel_maintenance_window, end_maintenance_window, end_monitor_maintenance,
     save_maintenance_window, start_monitor_maintenance,
 };
-pub use pause_monitor::{pause_monitor, resume_monitor};
+pub use pause_monitor::{clear_monitor_statistics, pause_monitor, resume_monitor};
 pub use provision_initial_admin::{AdminLogin, INITIAL_ADMIN_EMAIL, provision_initial_admin};
 pub use prune_check_results::prune_check_results;
 pub use receive_heartbeat::receive_heartbeat;
