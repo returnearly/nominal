@@ -1,0 +1,127 @@
+{% extends "status.layout" %}
+
+{% block content %}
+{% from "status.components" import local_time, status_badge, brand, monitor_card %}
+<div class="nm-status-shell">
+    <header class="nm-status-header">
+        {{ brand(page) }}
+    </header>
+
+    <div class="nm-banner" data-health="{{ health.value }}">
+        <span>{{ health.label }}</span>
+        {{ local_time(now, class="nm-banner-time") }}
+    </div>
+
+    {% if page.description %}
+        <p class="nm-status-copy">{{ page.description }}</p>
+    {% endif %}
+
+    {% if active_incidents %}
+        <section class="nm-group">
+            <h2 class="nm-group-title">Active incidents</h2>
+            {% for incident in active_incidents %}
+                <a class="nm-incident" href="{{ incident.url }}">
+                    <div class="nm-incident-head">
+                        <h3 class="nm-incident-title">{{ incident.title }}</h3>
+                        {{ status_badge(incident.badge) }}
+                    </div>
+                    <p class="nm-incident-meta">
+                        {{ incident.impact }} impact
+                        · {{ incident.started_at|for_humans }}
+                    </p>
+                    {% if incident.latest_message is not none %}
+                        <p class="nm-incident-message">{{ incident.latest_message }}</p>
+                    {% endif %}
+                </a>
+            {% endfor %}
+        </section>
+    {% endif %}
+
+    {% if active_windows %}
+        <section class="nm-group">
+            <h2 class="nm-group-title">Maintenance</h2>
+            {% for window in active_windows %}
+                <div class="nm-incident">
+                    <div class="nm-incident-head">
+                        <h3 class="nm-incident-title">{{ window.title }}</h3>
+                        {{ status_badge({"value": "maintenance", "label": "Maintenance"}) }}
+                    </div>
+                    <p class="nm-incident-meta">
+                        {% if window.ends %}
+                            Until {{ local_time(window.ends) }}
+                        {% else %}
+                            In progress
+                        {% endif %}
+                    </p>
+                    {% if window.message %}
+                        <p class="nm-incident-message">{{ window.message }}</p>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </section>
+    {% endif %}
+
+    {% if scheduled_incidents or scheduled_windows %}
+        <section class="nm-group">
+            <h2 class="nm-group-title">Scheduled maintenance</h2>
+            {% for incident in scheduled_incidents %}
+                <a class="nm-incident" href="{{ incident.url }}">
+                    <div class="nm-incident-head">
+                        <h3 class="nm-incident-title">{{ incident.title }}</h3>
+                        {{ status_badge(incident.badge) }}
+                    </div>
+                    <p class="nm-incident-meta">Starts {{ local_time(incident.started) }}</p>
+                </a>
+            {% endfor %}
+            {% for window in scheduled_windows %}
+                <div class="nm-incident">
+                    <div class="nm-incident-head">
+                        <h3 class="nm-incident-title">{{ window.title }}</h3>
+                        {{ status_badge({"value": "scheduled", "label": "Scheduled"}) }}
+                    </div>
+                    <p class="nm-incident-meta">Starts {{ local_time(window.starts) }}</p>
+                    {% if window.message %}
+                        <p class="nm-incident-message">{{ window.message }}</p>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </section>
+    {% endif %}
+
+    {% for group in groups %}
+        <section class="nm-group">
+            <h2 class="nm-group-title">{{ group.name }}</h2>
+            <div class="nm-status-grid">
+                {% for monitor in group.monitors %}
+                    <div class="nm-status-tile">
+                        {{ monitor_card(monitor) }}
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+    {% else %}
+        <p class="nm-status-copy">No monitors are listed on this status page yet.</p>
+    {% endfor %}
+
+    {% if past_incidents %}
+        <section class="nm-group">
+            <h2 class="nm-group-title">Past incidents</h2>
+            {% for incident in past_incidents %}
+                <a class="nm-incident" href="{{ incident.url }}">
+                    <div class="nm-incident-head">
+                        <h3 class="nm-incident-title">{{ incident.title }}</h3>
+                        {{ status_badge(incident.badge) }}
+                    </div>
+                    <p class="nm-incident-meta">
+                        Resolved {{ incident.resolved_or_updated_at|for_humans }}
+                    </p>
+                </a>
+            {% endfor %}
+        </section>
+    {% endif %}
+
+    {% if page.footer_text %}
+        <footer class="nm-status-footer">{{ page.footer_text }}</footer>
+    {% endif %}
+</div>
+{% endblock %}

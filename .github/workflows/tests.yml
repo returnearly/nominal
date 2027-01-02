@@ -1,27 +1,133 @@
-name: ci
+name: tests
 
 on:
-  push:
-    branches: [master]
-  pull_request:
+    push:
+        branches: [master]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: "8.5"
-          extensions: mbstring, sqlite, pdo_sqlite, redis, pdo_mysql, pdo_pgsql
-          coverage: none
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-interaction
-      - name: Prepare environment
-        run: |
-          cp .env.example .env
-          php artisan key:generate
-      - name: Run tests
-        run: php artisan test
-      - name: Test status page local time
-        run: node --test tests/js/status-local-time.test.mjs
+    rust:
+        name: Rust
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: laravel
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+            mysql:
+                image: mysql:8.4
+                env:
+                    MYSQL_ROOT_PASSWORD: password
+                    MYSQL_DATABASE: laravel
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd "mysqladmin ping -h 127.0.0.1 -ppassword"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 20
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test
+
+            - name: Test on MySQL
+              env:
+                  DATABASE_URL: mysql://root:password@127.0.0.1:3306/laravel
+              run: cargo test
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check
+
+            - name: Build assets
+              run: npm run build
+
+    docker:
+        name: Docker
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: docker/setup-buildx-action@v4
+
+            - name: Build image
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  file: docker/Dockerfile
+                  target: development
+                  build-args: CARGO_PROFILE=dev
+                  tags: returnearly/nominal:local
+                  load: true
+                  cache-from: type=gha,scope=smoke
+                  cache-to: type=gha,mode=max,scope=smoke
+
+            - name: Boot Compose
+              run: sh docker/smoke-test.sh
+
+    # The single check that branch protection requires.
+    tests:
+        if: always()
+        needs: [rust, frontend, docker]
+        runs-on: ubuntu-latest
+        steps:
+            - name: Require every job to pass
+              env:
+                  RESULTS: ${{ join(needs.*.result, ' ') }}
+              run: |
+                  for result in $RESULTS; do
+                      test "$result" = success
+                  done

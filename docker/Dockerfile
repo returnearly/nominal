@@ -1,69 +1,99 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS assets
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS assets
 
 WORKDIR /app
 
-COPY package.json package-lock.json .npmrc ./
+COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY vite.config.js ./
+COPY vite.config.ts tsconfig.json ./
 COPY resources ./resources
+COPY public ./public
 
-RUN mkdir -p public && npm run build
+RUN npm run build
 
-FROM serversideup/php:8.5-frankenphp AS php-base
+FROM rust:1.100-bookworm AS builder
 
-USER root
-RUN install-php-extensions intl pdo_mysql pdo_pgsql redis \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends iputils-ping \
-    && apt-get clean \
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-USER www-data
-WORKDIR /var/www/html
+ENV CARGO_BUILD_BUILD_DIR=/app/target
+# CI builds with the faster `dev` profile; published images keep `release`.
+ARG CARGO_PROFILE=release
 
-ENV PHP_OPCACHE_ENABLE=1 \
-    OCTANE_SERVER=frankenphp \
+# Build dependencies in their own layer so source changes reuse them.
+COPY Cargo.toml Cargo.lock ./
+COPY .cargo ./.cargo
+RUN mkdir src \
+    && echo 'fn main() {}' | tee src/main.rs > build.rs \
+    && touch src/lib.rs \
+    && cargo build --locked --profile "$CARGO_PROFILE" \
+    && rm -rf src build.rs
+
+COPY rustfmt.toml build.rs ./
+COPY src ./src
+COPY database ./database
+COPY graphql ./graphql
+
+RUN touch src/main.rs src/lib.rs build.rs \
+    && cargo build --locked --profile "$CARGO_PROFILE" \
+    && cp "$(find /app/target -maxdepth 2 -name nominal -type f)" /nominal
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        iputils-ping \
+        libssl3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home --uid 10001 --shell /usr/sbin/nologin nominal
+
+WORKDIR /app
+
+COPY --from=builder /nominal /usr/local/bin/nominal
+COPY --from=assets /app/public ./public
+COPY resources/views ./resources/views
+COPY deploy ./deploy
+
+# /var/www/html and `php artisan` keep start commands from the PHP image working.
+RUN chmod +x /usr/local/bin/nominal deploy/artisan.sh deploy/railway/*.sh \
+    && mkdir -p /var/www \
+    && ln -s /app /var/www/html \
+    && for name in php healthcheck-octane healthcheck-queue healthcheck-schedule healthcheck-reverb; do \
+        ln -s /app/deploy/artisan.sh "/usr/local/bin/$name"; \
+    done \
+    && mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs database \
+    && chown -R nominal:nominal /app
+
+USER nominal
+
+ENV APP_ENV=production \
+    APP_DEBUG=false \
+    SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8080 \
     HEALTHCHECK_PATH=/up \
-    COMPOSER_IPRESOLVE=4 \
-    COMPOSER_MAX_PARALLEL_HTTP=6
+    APP_BASE_PATH=/app
 
-CMD ["php", "artisan", "octane:start", "--server=frankenphp", "--host=0.0.0.0", "--port=8080", "--admin-port=2019"]
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD ["healthcheck-octane"]
-EXPOSE 8080 8443
-
-FROM php-base AS app
-
-COPY --chown=www-data:www-data composer.json composer.lock ./
-# Railway's Dockerfile builder rejects BuildKit secret mounts.
-RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
-    || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader \
-    || composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader
-
-COPY --chown=www-data:www-data . /var/www/html
-
-RUN composer dump-autoload --optimize --no-dev \
-    && mkdir -p bootstrap/cache \
-        storage/framework/cache \
-        storage/framework/sessions \
-        storage/framework/views \
-        storage/logs
-
-FROM app AS development
-
-ENV PHP_OPCACHE_VALIDATE_TIMESTAMPS=1 \
-    PHP_OPCACHE_REVALIDATE_FREQ=0
-
-FROM app AS production
-
-COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/public/build
-
-ENV PHP_OPCACHE_VALIDATE_TIMESTAMPS=0 \
-    PHP_OPCACHE_REVALIDATE_FREQ=0 \
-    LOG_CHANNEL=stderr
-
+EXPOSE 8080
 # One image runs the web, worker, scheduler, and Reverb processes.
-# NOMINAL_PROCESS selects which serversideup healthcheck to run.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 CMD ["sh", "/var/www/html/deploy/railway/healthcheck.sh"]
+# NOMINAL_PROCESS selects which health check to use.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 \
+    CMD ["sh", "/app/deploy/railway/healthcheck.sh"]
+
+# Serves the web app after migrating and seeding. `AUTORUN_ENABLED=false` skips both.
+CMD ["sh", "/app/deploy/artisan.sh", "artisan", "serve"]
+
+FROM runtime AS development
+
+ENV APP_ENV=local \
+    APP_DEBUG=true
+
+FROM runtime AS production
+
+ENV LOG_CHANNEL=stderr

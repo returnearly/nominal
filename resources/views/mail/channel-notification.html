@@ -1,0 +1,7 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    {% for line in lines %}
+        <p>{{ line }}</p>
+    {% endfor %}
+{% endblock %}

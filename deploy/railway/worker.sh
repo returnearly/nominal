@@ -1,8 +1,12 @@
 #!/bin/sh
 set -eu
 
-. /var/www/html/deploy/railway/wait-for-database.sh
-wait_for_probes
+cd "${APP_BASE_PATH:-/app}"
+. ./deploy/railway/wait-for-database.sh
+wait_for_migrations
 
 region="${PROBE_REGION:-local}"
-exec php artisan queue:work --queue="checks.${region},default" --sleep=1 --tries=1
+concurrency="${NOMINAL_WORKER_CONCURRENCY:-20}"
+export DB_MAX_CONNECTIONS="${DB_MAX_CONNECTIONS:-$((concurrency > 8 ? concurrency + 4 : 10))}"
+
+exec nominal queue:work --queue="${NOMINAL_WORKER_QUEUES:-heartbeats,alerts,checks.${region},default}" --sleep=1 --concurrency="$concurrency"
