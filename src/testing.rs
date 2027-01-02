@@ -59,6 +59,19 @@ pub async fn scratch_database(name: &str) -> String {
         return url.to_string();
     }
 
+    if url.starts_with("mysql") {
+        let mut connection = sqlx::MySqlConnection::connect(&url).await.expect("MySQL is reachable");
+        sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE {unique}")))
+            .execute(&mut connection)
+            .await
+            .expect("scratch database can be created");
+
+        let mut url = url::Url::parse(&url).expect("DATABASE_URL is a URL");
+        url.set_path(&unique);
+
+        return url.to_string();
+    }
+
     format!(
         "sqlite://{}?mode=rwc&journal_mode=wal",
         std::env::temp_dir().join(format!("{unique}.sqlite")).display()
@@ -80,6 +93,18 @@ pub async fn drop_scratch_database(url: &str) {
 
     let mut parsed = url::Url::parse(url).expect("scratch URL is a URL");
     let name = parsed.path().trim_start_matches('/').to_string();
+
+    if url.starts_with("mysql") {
+        parsed.set_path("");
+        if let Ok(mut connection) = sqlx::MySqlConnection::connect(parsed.as_str()).await {
+            let _ = sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE IF EXISTS {name}")))
+                .execute(&mut connection)
+                .await;
+        }
+
+        return;
+    }
+
     parsed.set_path("postgres");
 
     if let Ok(mut connection) = sqlx::PgConnection::connect(parsed.as_str()).await {

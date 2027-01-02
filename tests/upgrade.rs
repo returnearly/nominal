@@ -18,6 +18,11 @@ async fn databases_from_the_php_app_upgrade_in_place() -> laravel::Result<()> {
             include_str!("fixtures/php-postgres.sql"),
             "1|wzi1T5Y58SIQVkxdEHgDdfztrJklfmHzCqvl31lm07b6e2e8",
         )
+    } else if url.starts_with("mysql") {
+        (
+            include_str!("fixtures/php-mysql.sql"),
+            "1|Axf7vAQbVnhEyMsYCygXXwb6BgrkOHisHp5cLryib9be568a",
+        )
     } else {
         (
             include_str!("fixtures/php-sqlite.sql"),
