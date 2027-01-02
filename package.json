@@ -25,7 +25,7 @@
         "pusher-js": "^8.6.0",
         "react": "^19.3.0",
         "react-dom": "^19.3.0",
-        "tailwindcss": "^4.3.3",
+        "tailwindcss": "^4.3.5",
         "typescript": "^5.9.3",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
