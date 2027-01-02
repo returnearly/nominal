@@ -32,3 +32,8 @@ wait_for_migrations() {
         sleep 2
     done
 }
+
+# The name the PHP app's scripts used.
+wait_for_probes() {
+    wait_for_migrations
+}

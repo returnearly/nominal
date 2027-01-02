@@ -5,5 +5,7 @@ use std::process::ExitCode;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
-    app::configure().run()
+    let legacy = app::config::legacy::translate(&laravel::config::Env::from_process());
+
+    app::configure().with_envs(legacy).run()
 }

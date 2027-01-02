@@ -42,4 +42,12 @@ until graphql '{"query":"{ monitors { status last_checked_at } }"}' | grep -q '"
     sleep 2
 done
 
+# Start commands and settings from the PHP image keep working.
+docker compose exec -T app sh /var/www/html/deploy/railway/migrate.sh </dev/null
+docker compose exec -T app php artisan db:seed --class='Database\Seeders\DefaultProbeSeeder' --force --no-interaction </dev/null
+docker compose exec -T app php artisan queue:work --queue=checks.local,default --sleep=1 --tries=1 --stop-when-empty </dev/null
+docker compose exec -T app healthcheck-octane </dev/null
+docker compose exec -T -e DATABASE_URL= -e DB_CONNECTION=sqlite -e DB_DATABASE=/var/www/html/database/database.sqlite \
+    -e LOG_CHANNEL=stack -e LOG_STACK=single,stderr app php artisan db:table probes --json --no-interaction </dev/null
+
 echo "Compose smoke test passed."

@@ -1,5 +1,6 @@
 mod cors;
 mod database;
+pub mod legacy;
 pub mod nominal;
 pub mod services;
 

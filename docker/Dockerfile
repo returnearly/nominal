@@ -61,7 +61,13 @@ COPY --from=assets /app/public ./public
 COPY resources/views ./resources/views
 COPY deploy ./deploy
 
-RUN chmod +x /usr/local/bin/nominal deploy/railway/*.sh \
+# /var/www/html and `php artisan` keep start commands from the PHP image working.
+RUN chmod +x /usr/local/bin/nominal deploy/artisan.sh deploy/railway/*.sh \
+    && mkdir -p /var/www \
+    && ln -s /app /var/www/html \
+    && for name in php healthcheck-octane healthcheck-queue healthcheck-schedule healthcheck-reverb; do \
+        ln -s /app/deploy/artisan.sh "/usr/local/bin/$name"; \
+    done \
     && mkdir -p storage/framework/cache storage/framework/sessions storage/framework/views storage/logs database \
     && chown -R nominal:nominal /app
 
