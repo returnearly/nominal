@@ -57,8 +57,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=builder /nominal /usr/local/bin/nominal
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/resources/views ./resources/views
+COPY --from=assets /app/public ./public
+COPY resources/views ./resources/views
 COPY deploy ./deploy
 
 RUN chmod +x /usr/local/bin/nominal deploy/railway/*.sh \
