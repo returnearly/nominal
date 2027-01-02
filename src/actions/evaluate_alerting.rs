@@ -1,17 +1,18 @@
+use laravel::db;
 use laravel::model::Joined;
-use laravel::notification;
 use laravel::time::{SignedDuration, Timestamp};
 
 use crate::checking::ProbeResult;
 use crate::enums::AlertKind;
+use crate::jobs::{AlertState, DeliverAlert};
 use crate::models::{Monitor, MonitorNotificationChannel, NotificationChannel};
-use crate::notifications::MonitorAlert;
 
-/// Notifies each of the monitor's channels whose thresholds the latest result crossed, and keeps
-/// each channel's triggered state and reminder clock on the monitor's pivot row.
+/// Queues an alert for each of the monitor's channels whose thresholds the latest result crossed,
+/// and keeps each channel's triggered state and reminder clock on the monitor's pivot row.
 ///
-/// A channel whose delivery fails is reported and left unmarked, so the next check tries again,
-/// and the other channels still hear about the change.
+/// Call this inside the transaction that holds the monitor's row lock. The state is claimed there,
+/// so overlapping checks can't alert twice. When delivery finally fails, [`DeliverAlert`] restores
+/// the earlier state and the next check tries again.
 pub async fn evaluate_alerting(monitor: &Monitor, result: &ProbeResult) -> laravel::Result<()> {
     if monitor.is_under_maintenance().await? {
         return Ok(());
@@ -25,25 +26,63 @@ pub async fn evaluate_alerting(monitor: &Monitor, result: &ProbeResult) -> larav
             continue;
         };
 
+        let previous = AlertState::from(&channel.join);
+
         if kind == AlertKind::Recovered && !channel.join.send_on_resolved {
-            mark(monitor, &channel, false, false, now).await?;
+            let cleared = AlertState {
+                triggered: false,
+                triggered_at: None,
+                ..previous
+            };
+            cleared.write(monitor, &channel.model).await?;
 
             continue;
         }
 
-        let alert = MonitorAlert {
-            monitor: monitor.clone(),
-            result: result.clone(),
-            kind,
+        let claimed = match kind {
+            AlertKind::Recovered => AlertState {
+                triggered: false,
+                triggered_at: None,
+                last_notified_at: Some(now),
+            },
+            AlertKind::Down | AlertKind::Reminder => AlertState {
+                triggered: true,
+                triggered_at: if previous.triggered {
+                    previous.triggered_at
+                } else {
+                    Some(now)
+                },
+                last_notified_at: Some(now),
+            },
+        };
+        claimed.write(monitor, &channel.model).await?;
+
+        let downtime_seconds = match kind {
+            AlertKind::Recovered => previous
+                .triggered_at
+                .map(|at| (now.as_second() - at.as_second()).max(0)),
+            AlertKind::Down | AlertKind::Reminder => None,
         };
 
-        if let Err(error) = notification::to(&channel.model).send(alert).await {
-            laravel::report(error);
+        let job = DeliverAlert::new(
+            monitor,
+            channel.model.id,
+            result,
+            kind,
+            downtime_seconds,
+            previous,
+            claimed,
+        );
 
-            continue;
-        }
+        db::after_commit(async move || {
+            if let Err(error) = job.clone().dispatch().await {
+                laravel::report(error);
+                job.release_claim().await?;
+            }
 
-        mark(monitor, &channel, kind != AlertKind::Recovered, true, now).await?;
+            Ok(())
+        })
+        .await?;
     }
 
     Ok(())
@@ -98,33 +137,4 @@ fn reminder_due(pivot: &MonitorNotificationChannel, now: Timestamp) -> bool {
     pivot
         .last_notified_at
         .is_none_or(|last| last + SignedDuration::from_secs(i64::from(interval)) <= now)
-}
-
-async fn mark(
-    monitor: &Monitor,
-    channel: &Joined<NotificationChannel, MonitorNotificationChannel>,
-    triggered: bool,
-    notified: bool,
-    now: Timestamp,
-) -> laravel::Result<()> {
-    let mut values = MonitorNotificationChannel::values().triggered(triggered);
-
-    if triggered && !channel.join.triggered {
-        values = values.triggered_at(now);
-    }
-
-    if !triggered {
-        values = values.triggered_at(None::<Timestamp>);
-    }
-
-    if notified {
-        values = values.last_notified_at(now);
-    }
-
-    monitor
-        .notification_channels()
-        .update_join_row(&channel.model, values)
-        .await?;
-
-    Ok(())
 }

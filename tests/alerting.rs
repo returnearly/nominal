@@ -1,8 +1,9 @@
 use app::actions::{MaintenanceWindowInput, record_check_result, start_monitor_maintenance};
 use app::checking::ProbeResult;
 use app::enums::{AlertKind, MonitorType, NotificationChannelType};
+use app::jobs::DeliverAlert;
 use app::models::{Monitor, MonitorNotificationChannel, NotificationChannel};
-use app::notifications::{ChannelMail, MonitorAlert, PagerDuty, Webhook};
+use app::notifications::{ChannelMail, MonitorAlert, PagerDuty, Webhook, format_downtime};
 use laravel::http::client;
 use laravel::mail::{self, Message};
 use laravel::model::{create, joined};
@@ -176,7 +177,7 @@ async fn recovers_after_the_success_threshold_and_minimum_open_time(app: Applica
                 body["content"]
                     .as_str()
                     .unwrap()
-                    .starts_with("Nominal: monitor recovered (API")
+                    .starts_with("Nominal: monitor recovered after 10m 1s (API")
             })
     });
 
@@ -405,6 +406,7 @@ async fn browser_channels_need_vapid_keys(_app: Application) -> laravel::Result<
             monitor,
             result: failure(),
             kind: AlertKind::Down,
+            downtime_seconds: None,
         })
         .await
         .unwrap_err();
@@ -413,6 +415,109 @@ async fn browser_channels_need_vapid_keys(_app: Application) -> laravel::Result<
         error.to_string().contains("Browser channel is missing VAPID keys."),
         "{error}"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn recoveries_report_how_long_the_outage_lasted(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let notifications = notification::fake();
+    let mut monitor = monitor().await?;
+    let webhook = channel(
+        NotificationChannelType::Webhook,
+        r#"{"url":"https://hooks.example.test/in"}"#,
+    )
+    .await?;
+    let pagerduty = channel(NotificationChannelType::Pagerduty, r#"{"routing_key":"R123"}"#).await?;
+    let email = channel(NotificationChannelType::Mail, r#"{"to":"ops@example.com"}"#).await?;
+
+    for channel in [&webhook, &pagerduty, &email] {
+        monitor
+            .notification_channels()
+            .attach((
+                channel,
+                joined!(MonitorNotificationChannel {
+                    failure_threshold: 1,
+                    success_threshold: 1,
+                }),
+            ))
+            .await?;
+    }
+
+    record_check_result(&mut monitor, None, &failure()).await?;
+    app.travel(125.minutes());
+    record_check_result(&mut monitor, None, &success()).await?;
+
+    notifications.assert_sent_to_where::<MonitorAlert>(&webhook, |sent| {
+        sent.message::<Webhook>()
+            .is_some_and(|body| body["event"] == "down" && body.get("downtime_seconds").is_none())
+    });
+    notifications.assert_sent_to_where::<MonitorAlert>(&webhook, |sent| {
+        sent.message::<Webhook>().is_some_and(|body| {
+            body["downtime_seconds"] == 7500 && body["headline"] == "Nominal: monitor recovered after 2h 5m"
+        })
+    });
+    notifications.assert_sent_to_where::<MonitorAlert>(&pagerduty, |sent| {
+        sent.message::<PagerDuty>()
+            .is_some_and(|events| events[0]["payload"]["custom_details"]["downtime"] == "2h 5m")
+    });
+    notifications.assert_sent_to_where::<MonitorAlert>(&email, |sent| {
+        sent.message::<ChannelMail>()
+            .is_some_and(|mail| mail.lines.contains(&"Down for: 2h 5m".to_string()))
+    });
+
+    Ok(())
+}
+
+#[test]
+fn formats_downtime() {
+    for (seconds, label) in [
+        (0, "0s"),
+        (45, "45s"),
+        (90, "1m 30s"),
+        (7500, "2h 5m"),
+        (90_061, "1d 1h 1m"),
+    ] {
+        assert_eq!(format_downtime(seconds), label);
+    }
+}
+
+fn queued_app() -> Application {
+    app::testing::configure()
+        .with_env("QUEUE_CONNECTION", "database")
+        .create()
+}
+
+#[laravel::test(app = queued_app)]
+async fn alerts_are_queued_per_channel_and_retried(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let queue = laravel::queue::fake();
+    let _http = client::fake().with("hooks.example.test/*", 500);
+    let mut monitor = monitor().await?;
+    let webhook = channel(
+        NotificationChannelType::Webhook,
+        r#"{"url":"https://hooks.example.test/in"}"#,
+    )
+    .await?;
+    monitor
+        .notification_channels()
+        .attach((&webhook, joined!(MonitorNotificationChannel { failure_threshold: 1 })))
+        .await?;
+
+    record_check_result(&mut monitor, None, &failure()).await?;
+    record_check_result(&mut monitor, None, &failure()).await?;
+
+    queue.assert_pushed_times::<DeliverAlert>(1);
+    queue.assert_pushed_where::<DeliverAlert>(|job| job.queue() == "alerts" && job.channel_id == webhook.id);
+
+    let job = queue.pushed::<DeliverAlert>().remove(0).job().clone();
+
+    app.job(job.clone()).await.assert_failed();
+    assert!(pivot(&monitor).await?.triggered);
+
+    app.job(job).attempt(4).await.assert_succeeded();
+    assert!(!pivot(&monitor).await?.triggered);
 
     Ok(())
 }

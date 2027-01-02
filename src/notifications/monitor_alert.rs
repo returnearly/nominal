@@ -12,6 +12,8 @@ pub struct MonitorAlert {
     pub monitor: Monitor,
     pub result: ProbeResult,
     pub kind: AlertKind,
+    /// How long the outage alert was open, for recoveries.
+    pub downtime_seconds: Option<i64>,
 }
 
 #[notification]
@@ -38,7 +40,7 @@ impl MonitorAlert {
     #[via(WebPush)]
     fn web_push(&self, _channel: &NotificationChannel) -> WebPushPayload {
         WebPushPayload {
-            title: self.headline().into(),
+            title: self.headline(),
             body: self.text(),
             url: self.monitor_url(),
             require_devices: false,
@@ -59,12 +61,26 @@ impl MonitorAlert {
 }
 
 impl MonitorAlert {
-    pub fn headline(&self) -> &'static str {
+    pub fn headline(&self) -> String {
         match self.kind {
-            AlertKind::Down => "Nominal: monitor is down",
-            AlertKind::Recovered => "Nominal: monitor recovered",
-            AlertKind::Reminder => "Nominal: monitor is still down",
+            AlertKind::Down => "Nominal: monitor is down".into(),
+            AlertKind::Recovered => match self.downtime_label() {
+                Some(downtime) => format!("Nominal: monitor recovered after {downtime}"),
+                None => "Nominal: monitor recovered".into(),
+            },
+            AlertKind::Reminder => "Nominal: monitor is still down".into(),
         }
+    }
+
+    fn reported_downtime(&self) -> Option<i64> {
+        match self.kind {
+            AlertKind::Recovered => self.downtime_seconds.map(|seconds| seconds.max(0)),
+            AlertKind::Down | AlertKind::Reminder => None,
+        }
+    }
+
+    fn downtime_label(&self) -> Option<String> {
+        self.reported_downtime().map(format_downtime)
     }
 
     pub fn text(&self) -> String {
@@ -87,11 +103,15 @@ impl MonitorAlert {
 
     pub fn mail_content(&self) -> MailContent {
         let mut lines = vec![
-            self.headline().to_string(),
+            self.headline(),
             format!("Monitor: {}", self.monitor.name),
             format!("Target: {}", self.monitor.target),
             format!("Status: {}", self.monitor.status.as_str()),
         ];
+
+        if let Some(downtime) = self.downtime_label() {
+            lines.push(format!("Down for: {downtime}"));
+        }
 
         if !self.monitor.tag_list().is_empty() {
             lines.push(format!("Tags: {}", self.monitor.tag_list().join(", ")));
@@ -106,13 +126,13 @@ impl MonitorAlert {
         }
 
         MailContent {
-            subject: self.headline().into(),
+            subject: self.headline(),
             lines,
         }
     }
 
     pub fn webhook_payload(&self) -> Value {
-        json!({
+        let mut payload = json!({
             "event": self.kind.as_str(),
             "headline": self.headline(),
             "monitor": {
@@ -131,7 +151,13 @@ impl MonitorAlert {
                 "ip": self.result.resolved_ip,
                 "message": self.result.message,
             },
-        })
+        });
+
+        if let Some(seconds) = self.reported_downtime() {
+            payload["downtime_seconds"] = seconds.into();
+        }
+
+        payload
     }
 
     pub fn pager_duty_event(&self) -> PagerDutyEvent {
@@ -165,6 +191,10 @@ impl MonitorAlert {
             details.insert("description".into(), description.into());
         }
 
+        if let Some(downtime) = self.downtime_label() {
+            details.insert("downtime".into(), downtime.into());
+        }
+
         PagerDutyEvent {
             action: if recovered { "resolve" } else { "trigger" }.into(),
             dedup_key: self.monitor.id.to_string(),
@@ -193,4 +223,26 @@ impl MonitorAlert {
             .as_deref()
             .filter(|description| !description.trim().is_empty())
     }
+}
+
+/// `45s`, `1m 30s`, `2h 5m`, or `1d 1h`. Seconds are dropped from an hour up.
+pub fn format_downtime(seconds: i64) -> String {
+    if seconds < 60 {
+        return format!("{seconds}s");
+    }
+
+    let (days, hours, minutes, rest) = (
+        seconds / 86_400,
+        seconds % 86_400 / 3600,
+        seconds % 3600 / 60,
+        seconds % 60,
+    );
+    let rest = if days == 0 && hours == 0 { rest } else { 0 };
+
+    [(days, "d"), (hours, "h"), (minutes, "m"), (rest, "s")]
+        .into_iter()
+        .filter(|(value, _)| *value > 0)
+        .map(|(value, unit)| format!("{value}{unit}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }

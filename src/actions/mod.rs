@@ -92,9 +92,12 @@ pub fn model_not_found(model: &str, id: impl std::fmt::Display) -> laravel::Erro
     laravel::abort_with(404, format!("No query results for model [App\\Models\\{model}] {id}"))
 }
 
+/// The longest a single network step of a check may take.
+pub const MAX_TIMEOUT_SECONDS: i32 = 120;
+
 /// The monitor's timeout; PHP stream timeouts of zero still wait briefly, so never go below a second.
 pub(crate) fn timeout(monitor: &Monitor) -> Duration {
-    Duration::from_secs(u64::try_from(monitor.timeout_seconds).unwrap_or(0).max(1))
+    Duration::from_secs(monitor.timeout_seconds.clamp(1, MAX_TIMEOUT_SECONDS) as u64)
 }
 
 /// Seconds until `expires_at`, like PHP's `$expiresAt->getTimestamp() - time()`.

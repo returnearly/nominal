@@ -2,7 +2,8 @@ use laravel::container::Inject;
 use laravel::queue::{Queueable, job};
 use laravel::str::Uuid;
 
-use crate::actions::{CheckMonitor, record_check_result};
+use crate::actions::{CheckMonitor, MAX_TIMEOUT_SECONDS, record_check_result};
+use crate::checking::ProbeResult;
 use crate::enums::MonitorStatus;
 use crate::models::{Monitor, Probe};
 
@@ -16,8 +17,20 @@ pub struct RunCheck {
     pub probe_id: Option<Uuid>,
 }
 
-#[job(tries = 1)]
+/// Heartbeat checks have their own queue so a backlog of network checks can't delay them.
+pub const HEARTBEATS_QUEUE: &str = "heartbeats";
+
+/// One check per monitor and probe is queued or running at a time. The timeout leaves room for
+/// the longest monitor timeout plus a domain lookup.
+#[job(tries = 1, timeout = 5.minutes(), unique_for = 10.minutes())]
 impl RunCheck {
+    fn unique_id(&self) -> String {
+        match self.probe_id {
+            Some(probe_id) => format!("{}:{probe_id}", self.monitor_id),
+            None => self.monitor_id.to_string(),
+        }
+    }
+
     async fn handle(self, checker: Inject<CheckMonitor>) -> laravel::Result<()> {
         let Some(mut monitor) = Monitor::query()
             .filter(Monitor::id.eq(self.monitor_id) & Monitor::not_deleted())
@@ -40,7 +53,14 @@ impl RunCheck {
             }
         }
 
-        let result = checker.handle(&mut monitor).await?;
+        let deadline = std::time::Duration::from_secs(MAX_TIMEOUT_SECONDS as u64 * 2);
+        let result = match tokio::time::timeout(deadline, checker.handle(&mut monitor)).await {
+            Ok(result) => result?,
+            Err(_) => ProbeResult {
+                message: Some(format!("Check did not finish within {}s", deadline.as_secs())),
+                ..ProbeResult::default()
+            },
+        };
 
         record_check_result(&mut monitor, self.probe_id, &result).await?;
 

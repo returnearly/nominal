@@ -15,7 +15,7 @@ async fn schedules_the_nominal_commands(app: Application) -> laravel::Result<()>
     let task = |name: &str| {
         tasks
             .iter()
-            .find(|task| task["command"].as_str().is_some_and(|command| command.ends_with(name)))
+            .find(|task| task["description"] == name && task["on_one_server"] == true)
             .unwrap_or_else(|| panic!("`{name}` is not scheduled: {tasks:#?}"))
     };
 

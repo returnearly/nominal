@@ -89,6 +89,15 @@ pub struct Monitor {
 }
 
 impl Monitor {
+    /// Re-reads a monitor and locks its row until the surrounding transaction ends.
+    pub async fn lock(id: Uuid) -> laravel::Result<Self> {
+        Monitor::query()
+            .filter(Monitor::id.eq(id))
+            .lock_for_update()
+            .first_or_fail()
+            .await
+    }
+
     pub fn not_deleted() -> Condition {
         Monitor::deleted_at.is_null()
     }

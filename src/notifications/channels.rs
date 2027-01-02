@@ -20,7 +20,10 @@ pub struct Webhook;
 #[notification::channel(name = "nominal-webhook")]
 impl Webhook {
     async fn send(url: String, body: Value) -> laravel::Result<()> {
-        outbound(client::post(url)).json(&body).ensure_successful().await?;
+        outbound(client::post(url).redact_url())
+            .json(&body)
+            .ensure_successful()
+            .await?;
 
         Ok(())
     }

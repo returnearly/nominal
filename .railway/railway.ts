@@ -88,7 +88,7 @@ export default defineRailway(() => {
             ...runtime,
             ...secrets,
             NOMINAL_PROCESS: 'worker',
-            NOMINAL_WORKER_CONCURRENCY: '1',
+            NOMINAL_WORKER_CONCURRENCY: '25',
         },
     });
 

@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::model::update;
 use laravel::time::Timestamp;
 
@@ -12,6 +13,24 @@ use crate::models::{CheckResult, Monitor};
 /// `error` ping records a result, timed from the start ping when there was one, or else from the
 /// latency the client reported. Pings to a paused monitor are ignored.
 pub async fn receive_heartbeat(
+    monitor: &mut Monitor,
+    signal: HeartbeatSignal,
+    latency_ms: Option<i64>,
+) -> laravel::Result<Option<CheckResult>> {
+    let id = monitor.id;
+    let (fresh, result) = db::transaction(async |_| {
+        let mut monitor = Monitor::lock(id).await?;
+        let result = receive(&mut monitor, signal, latency_ms).await?;
+
+        Ok((monitor, result))
+    })
+    .await?;
+    *monitor = fresh;
+
+    Ok(result)
+}
+
+async fn receive(
     monitor: &mut Monitor,
     signal: HeartbeatSignal,
     latency_ms: Option<i64>,
@@ -54,5 +73,5 @@ pub async fn receive_heartbeat(
         ..ProbeResult::default()
     };
 
-    record_check_result(monitor, None, &result).await.map(Some)
+    record_check_result(monitor, None, &result).await
 }

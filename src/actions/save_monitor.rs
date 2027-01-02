@@ -51,6 +51,18 @@ pub const MAX_TAG_LENGTH: usize = 64;
 /// Creates a monitor, or updates `monitor`, then replaces its conditions and probes when asked
 /// (or when it has none) and queues a first check.
 pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<Monitor> {
+    laravel::db::transaction(async |_| {
+        let monitor = match monitor {
+            Some(monitor) => Some(Monitor::lock(monitor.id).await?),
+            None => None,
+        };
+
+        save(input, monitor).await
+    })
+    .await
+}
+
+async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<Monitor> {
     let existing = monitor.as_ref();
     let monitor_type = input
         .monitor_type
@@ -102,7 +114,8 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
     } else {
         existing.map(|monitor| monitor.timeout_seconds)
     }
-    .unwrap_or(10);
+    .unwrap_or(10)
+    .clamp(1, super::MAX_TIMEOUT_SECONDS);
     let ip_family = if probes {
         input
             .ip_family

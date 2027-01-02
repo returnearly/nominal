@@ -67,7 +67,7 @@ async fn recording_moves_counters_and_status(app: Application) -> laravel::Resul
     let broadcasts = broadcast::fake();
     let mut monitor = monitor("DB", MonitorType::Tcp).await?;
 
-    let result = record_check_result(&mut monitor, None, &success()).await?;
+    let result = record_check_result(&mut monitor, None, &success()).await?.unwrap();
 
     assert_eq!(result.latency_ms, Some(12));
     assert_eq!(monitor.status, MonitorStatus::Up);
@@ -169,7 +169,9 @@ async fn dispatches_due_monitors_to_each_enabled_probe(app: Application) -> lara
     queue.assert_pushed_where::<RunCheck>(|job| {
         job.monitor_id == due.id && job.probe_id == Some(west.id) && job.queue() == "checks-west"
     });
-    queue.assert_pushed_where::<RunCheck>(|job| job.monitor_id == heartbeat.id && job.probe_id.is_none());
+    queue.assert_pushed_where::<RunCheck>(|job| {
+        job.monitor_id == heartbeat.id && job.probe_id.is_none() && job.queue() == "heartbeats"
+    });
 
     let next = now() + SignedDuration::from_secs(60);
     assert_eq!(Monitor::find(due.id).await?.unwrap().next_check_at, Some(next));
