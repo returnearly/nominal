@@ -767,3 +767,21 @@ async fn oversized_queries_and_batches_are_rejected(app: Application) -> laravel
 
     Ok(())
 }
+
+#[laravel::test]
+async fn long_timeouts_read_back_as_written(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let token = token().await?;
+
+    let response = graphql(
+        &app,
+        &token,
+        r#"mutation { createMonitor(input: { name: "Slow", type: Http, target: "https://example.com", timeoutSeconds: 300 }) { timeout_seconds } }"#,
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(response["data"]["createMonitor"]["timeout_seconds"], 300, "{response}");
+
+    Ok(())
+}

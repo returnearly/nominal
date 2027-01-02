@@ -288,8 +288,13 @@ export default function Form({
                                 required
                                 type="number"
                                 min={1}
-                                max={120}
+                                max={monitor.id ? Math.max(120, Number(monitor.timeout_seconds)) : 120}
                                 label="Timeout (seconds)"
+                                hint={
+                                    Number(monitor.timeout_seconds) > 120
+                                        ? 'Checks stop waiting after 120 seconds.'
+                                        : undefined
+                                }
                                 {...bind('timeout_seconds')}
                             />
                         )}

@@ -219,7 +219,7 @@ Copy URLs and markdown from the monitor page.
 
 `deploy/railway/worker.sh` listens to `heartbeats`, `alerts`, `checks.$PROBE_REGION`, and `default`, in that order. It runs `NOMINAL_WORKER_CONCURRENCY` jobs at once (20 by default) and raises `DB_MAX_CONNECTIONS` to match unless you set it. `NOMINAL_WORKER_QUEUES` replaces the list. Keep at least one worker on `heartbeats` and `alerts`.
 
-Each monitor and probe has at most one check queued or running. Monitor timeouts are capped at 120 seconds, and checks read the first 10 MiB of a response body. Alerts go out as separate jobs and retry up to three times.
+Each monitor and probe has at most one check queued or running. Checks wait at most 120 seconds per step even when a longer timeout is stored, and checks read the first 10 MiB of a response body. Alerts go out as separate jobs and retry up to three times.
 
 ## Multi-region workers
 

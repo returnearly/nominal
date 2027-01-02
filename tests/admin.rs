@@ -201,6 +201,25 @@ async fn invalid_monitors_report_form_fields(app: Application) -> laravel::Resul
         .await
         .assert_invalid(&["interval_seconds"]);
 
+    let mut slow = json!({ "name": "Slow", "type": "http", "target": "https://example.com", "timeout_seconds": 300 });
+    app.post("/admin/monitors")
+        .json(&slow)
+        .await
+        .assert_invalid(&["timeout_seconds"]);
+
+    let legacy = create!(Monitor {
+        name: "Slow",
+        monitor_type: MonitorType::Http,
+        target: "https://example.com",
+        timeout_seconds: 300,
+    })
+    .await?;
+    let path = format!("/admin/monitors/{}", legacy.id);
+    app.put(&path).json(&slow).await.assert_redirect_to(&path);
+    slow["timeout_seconds"] = json!(301);
+    app.put(&path).json(&slow).await.assert_invalid(&["timeout_seconds"]);
+    legacy.delete().await?;
+
     app.post("/admin/monitors")
         .json(json!({ "name": "Backup", "type": "heartbeat", "target": "" }))
         .await

@@ -107,6 +107,7 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
         None => existing.map(|monitor| monitor.tag_list().to_vec()).unwrap_or_default(),
     };
     let probes = monitor_type.uses_outbound_probe();
+    // Stored as given so Terraform reads back what it wrote; checks cap it when they run.
     let timeout_seconds = if probes {
         input
             .timeout_seconds
@@ -114,8 +115,7 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
     } else {
         existing.map(|monitor| monitor.timeout_seconds)
     }
-    .unwrap_or(10)
-    .clamp(1, super::MAX_TIMEOUT_SECONDS);
+    .unwrap_or(10);
     let ip_family = if probes {
         input
             .ip_family

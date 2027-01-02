@@ -12,10 +12,10 @@ use serde::Serialize;
 use super::history::{self, CheckRow};
 use super::{Choice, FormErrors, all_tags, api_managed, choices, ensure_writable, live, toast, toast_error};
 use crate::actions::{
-    MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint, clear_monitor_statistics, compute_monitor_uptime,
-    default_condition_expressions, dispatch_monitor_check, end_monitor_maintenance, load_latency_trend,
-    load_recent_check_results, pause_monitor, resume_monitor, save_monitor, start_monitor_maintenance,
-    sync_monitor_channels,
+    MAX_TIMEOUT_SECONDS, MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint, clear_monitor_statistics,
+    compute_monitor_uptime, default_condition_expressions, dispatch_monitor_check, end_monitor_maintenance,
+    load_latency_trend, load_recent_check_results, pause_monitor, resume_monitor, save_monitor,
+    start_monitor_maintenance, sync_monitor_channels,
 };
 use crate::checking::ProxyUrl;
 use crate::conditions::split_expression;
@@ -669,7 +669,7 @@ pub struct StoreMonitor {
     ip_family: Option<IpFamily>,
     #[validate(min_value(10), max_value(31_536_000), label = "interval")]
     interval_seconds: Option<i32>,
-    #[validate(min_value(1), max_value(120), label = "timeout")]
+    #[validate(min_value(1), label = "timeout")]
     timeout_seconds: Option<i32>,
     #[validate(min_value(1), max_value(3650), label = "retention")]
     retention_days: Option<i32>,
@@ -729,6 +729,17 @@ impl StoreMonitor {
 
     async fn save(self, monitor: Option<Monitor>) -> laravel::Result<Monitor> {
         self.validate()?;
+
+        // A longer timeout set through the API may stay, so the monitor remains editable.
+        let longest = monitor.as_ref().map_or(MAX_TIMEOUT_SECONDS, |monitor| {
+            monitor.timeout_seconds.max(MAX_TIMEOUT_SECONDS)
+        });
+        if self.timeout_seconds.is_some_and(|seconds| seconds > longest) {
+            return Err(super::invalid(
+                "timeout_seconds",
+                format!("The timeout field must not be greater than {longest}."),
+            ));
+        }
 
         let heartbeat = self.monitor_type.is_heartbeat();
         let target = match &monitor {
