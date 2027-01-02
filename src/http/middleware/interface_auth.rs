@@ -9,19 +9,25 @@ use crate::models::User;
 /// Applies Nominal's `INTERFACE_AUTH` mode before admin routes run.
 #[middleware]
 pub async fn apply_interface_auth(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    authenticate(&auth, &request).await?;
+
+    Ok(next.run(request).await)
+}
+
+pub(super) async fn authenticate(auth: &Auth<User>, request: &Request) -> laravel::Result<()> {
     let mode = laravel::config().section::<Nominal>().interface_auth;
 
     match mode {
         InterfaceAuth::None => {
-            ensure_anonymous_operator(&auth).await?;
+            ensure_anonymous_operator(auth).await?;
         }
         InterfaceAuth::Login => {}
         InterfaceAuth::Cloudflare => {
-            authenticate_cloudflare(&request, &auth).await?;
+            authenticate_cloudflare(request, auth).await?;
         }
     }
 
-    Ok(next.run(request).await)
+    Ok(())
 }
 
 /// Every request needs a valid assertion, so access ends with the Cloudflare Access session.

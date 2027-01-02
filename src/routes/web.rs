@@ -1,10 +1,10 @@
 use laravel::auth::Authenticate;
 use laravel::broadcast::Channels;
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{admin, status_pages};
-use crate::http::middleware::apply_interface_auth;
+use crate::http::middleware::{apply_interface_auth, authenticate_subscriber, prevent_subscriber_forgery};
 
 pub fn routes(route: &mut Router) {
     route.get("/", status_pages::home);
@@ -23,7 +23,9 @@ pub fn routes(route: &mut Router) {
     super::channels::routes(&mut channels);
     route
         .post("/broadcasting/auth", channels)
-        .middleware(apply_interface_auth);
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(prevent_subscriber_forgery)
+        .middleware(authenticate_subscriber);
 
     route.prefix("/admin").middleware(apply_interface_auth).group(|route| {
         route.post("/logout", admin::auth::logout);
