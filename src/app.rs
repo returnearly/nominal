@@ -54,12 +54,15 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(routes::stateless::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
             // Status pages answer on any custom domain; `restrict_status_page_host` keeps those
-            // hosts to their status page. Trust every proxy so `X-Forwarded-Host` is visible in
-            // production behind Railway / load balancers.
+            // hosts to their status page.
             middleware.trust_hosts(["*"]);
-            middleware.trust_proxies(["*"]);
+
+            let proxies = &config.section::<crate::config::Nominal>().trusted_proxies;
+            if let Err(error) = middleware.try_trust_proxies(proxies) {
+                panic!("TRUSTED_PROXIES is invalid: {error}");
+            }
             middleware.append(restrict_status_page_host);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));

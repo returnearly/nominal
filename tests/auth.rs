@@ -161,3 +161,23 @@ async fn cloudflare_refreshes_keys_once_for_an_unknown_key(app: Application) {
 
     http.assert_sent_count(2);
 }
+
+#[tokio::test]
+async fn trusted_proxies_come_from_the_environment() {
+    let proxies = async |value: &str| {
+        app::testing::unrefreshed()
+            .with_env("TRUSTED_PROXIES", value)
+            .create()
+            .scope(async || {
+                laravel::config()
+                    .section::<app::config::Nominal>()
+                    .trusted_proxies
+                    .clone()
+            })
+            .await
+    };
+
+    assert!(proxies("").await.contains(&"10.0.0.0/8".to_string()));
+    assert!(proxies("none").await.is_empty());
+    assert_eq!(proxies("203.0.113.0/24, *").await, ["203.0.113.0/24", "*"]);
+}

@@ -369,6 +369,17 @@ async fn serves_only_its_page_on_a_custom_domain(app: Application) -> laravel::R
         .header("x-forwarded-host", "status.acme.test")
         .await
         .assert_not_found();
+    app.get("http://nominal.test/admin")
+        .with_ip([100, 64, 0, 2])
+        .header("x-forwarded-host", "status.acme.test")
+        .await
+        .assert_not_found();
+    // Callers outside the trusted networks can't choose the host.
+    app.get("http://nominal.test/admin")
+        .with_ip([203, 0, 113, 7])
+        .header("x-forwarded-host", "status.acme.test")
+        .await
+        .assert_redirect();
 
     Ok(())
 }

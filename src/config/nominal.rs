@@ -22,6 +22,9 @@ pub struct Nominal {
     pub operator_name: String,
     #[env(with = proxy_from_env)]
     pub proxy: ProxyConfig,
+    /// Addresses or networks whose `X-Forwarded-*` headers are believed.
+    #[env(with = trusted_proxies_from_env)]
+    pub trusted_proxies: Vec<String>,
 }
 
 impl Nominal {
@@ -99,5 +102,34 @@ fn proxy_from_env(env: &Env) -> Option<ProxyConfig> {
                     .collect()
             })
             .unwrap_or_default(),
+    })
+}
+
+/// Loopback, private, and shared address space, where reverse proxies and Railway's edge
+/// (`100.64.0.0/10`) connect from.
+const PRIVATE_NETWORKS: [&str; 8] = [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+];
+
+/// `TRUSTED_PROXIES` is a comma-separated list, `*` for any caller, or `none`.
+fn trusted_proxies_from_env(env: &Env) -> Option<Vec<String>> {
+    let configured = env.get::<String>("TRUSTED_PROXIES").unwrap_or_default();
+
+    Some(match configured.trim() {
+        "" => PRIVATE_NETWORKS.map(String::from).to_vec(),
+        "none" => Vec::new(),
+        list => list
+            .split(',')
+            .map(str::trim)
+            .filter(|proxy| !proxy.is_empty())
+            .map(String::from)
+            .collect(),
     })
 }
