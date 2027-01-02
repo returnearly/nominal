@@ -3,6 +3,7 @@
 
 mod enums;
 mod inputs;
+mod loaders;
 mod mutation;
 mod query;
 mod scalars;
@@ -21,10 +22,22 @@ pub use scalars::DateTime;
 
 pub type NominalSchema = Schema<Query, Mutation, EmptySubscription>;
 
+/// Deep enough for the standard introspection query, which nests 13 levels.
+pub const MAX_DEPTH: usize = 15;
+/// Each selected field costs one.
+pub const MAX_COMPLEXITY: usize = 5_000;
+/// The most operations one batched request may carry.
+pub const MAX_BATCH: usize = 50;
+
 pub fn schema() -> &'static NominalSchema {
     static SCHEMA: OnceLock<NominalSchema> = OnceLock::new();
 
-    SCHEMA.get_or_init(|| Schema::build(Query, Mutation, EmptySubscription).finish())
+    SCHEMA.get_or_init(|| {
+        Schema::build(Query, Mutation, EmptySubscription)
+            .limit_depth(MAX_DEPTH)
+            .limit_complexity(MAX_COMPLEXITY)
+            .finish()
+    })
 }
 
 /// The SDL the schema prints, for comparing against `graphql/schema.graphql`.
@@ -33,7 +46,9 @@ pub fn sdl() -> String {
 }
 
 pub async fn execute(request: async_graphql::Request, user: User) -> async_graphql::Response {
-    schema().execute(request.data(user)).await
+    schema()
+        .execute(request.data(user).data(loaders::Loaders::default()))
+        .await
 }
 
 /// Lighthouse's `@guard` failure: still HTTP 200, with the error in `errors`.

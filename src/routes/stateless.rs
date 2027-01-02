@@ -1,11 +1,15 @@
+use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
+use crate::http::guards::SanctumTokens;
 use crate::http::handlers::{badges, graphql, metrics};
 
 /// Routes for machines rather than browsers, outside the `web` group so they get no session or
 /// CSRF check.
 pub fn routes(route: &mut Router) {
-    route.post("/graphql", graphql::store);
+    route
+        .post("/graphql", graphql::store)
+        .middleware(Authenticate::via::<SanctumTokens>().optional());
     route.get("/metrics", metrics::show);
 
     route.prefix("/embed/badges/{monitor}").group(|route| {

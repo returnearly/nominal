@@ -167,13 +167,6 @@ pub async fn compute_monitor_uptime(monitor_ids: &[Uuid]) -> laravel::Result<Has
         .collect())
 }
 
-pub async fn compute_one_monitor_uptime(monitor_id: Uuid) -> laravel::Result<MonitorUptime> {
-    Ok(compute_monitor_uptime(&[monitor_id])
-        .await?
-        .remove(&monitor_id)
-        .unwrap_or_default())
-}
-
 fn start_of_hour(at: Timestamp) -> Timestamp {
     let second = at.as_second();
 

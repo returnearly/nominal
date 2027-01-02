@@ -1,4 +1,4 @@
-use async_graphql::{ID, Object, Result, SimpleObject};
+use async_graphql::{Context, ID, Object, Result, SimpleObject};
 use laravel::str::Uuid;
 
 use super::enums::{
@@ -7,8 +7,7 @@ use super::enums::{
     StatusPageHealth, StatusPageTheme,
 };
 use super::scalars::{DateTime, date};
-use super::{Resolve, id};
-use crate::actions::compute_one_monitor_uptime;
+use super::{id, loaders};
 use crate::enums::{self, HeartbeatSignal};
 use crate::models;
 use crate::notifications::{FieldKind, channel_fields};
@@ -120,12 +119,12 @@ impl CheckResult {
         Some(self.0.checked_at.into())
     }
 
-    async fn probe(&self) -> Result<Option<Probe>> {
+    async fn probe(&self, ctx: &Context<'_>) -> Result<Option<Probe>> {
         let Some(probe_id) = self.0.probe_id else {
             return Ok(None);
         };
 
-        Ok(models::Probe::find(probe_id).await.resolve()?.map(Probe))
+        Ok(loaders::probe(ctx, probe_id).await?.map(Probe))
     }
 }
 
@@ -320,8 +319,13 @@ impl Monitor {
         self.0.proxy_url.as_deref().cloned().filter(|url| !url.is_empty())
     }
 
-    async fn status(&self) -> Result<MonitorStatus> {
-        Ok(self.0.effective_status().await.resolve()?.into())
+    async fn status(&self, ctx: &Context<'_>) -> Result<MonitorStatus> {
+        let status = match loaders::active_window(ctx, self.0.id).await? {
+            Some(_) => enums::MonitorStatus::Maintenance,
+            None => self.0.status,
+        };
+
+        Ok(status.into())
     }
 
     async fn last_checked_at(&self) -> Option<DateTime> {
@@ -356,8 +360,8 @@ impl Monitor {
         Some(self.0.updated_at.into())
     }
 
-    async fn uptime(&self) -> Result<MonitorUptime> {
-        let uptime = compute_one_monitor_uptime(self.0.id).await.resolve()?;
+    async fn uptime(&self, ctx: &Context<'_>) -> Result<MonitorUptime> {
+        let uptime = loaders::uptime(ctx, self.0.id).await?;
 
         Ok(MonitorUptime {
             one_hour: uptime.one_hour,
@@ -368,60 +372,46 @@ impl Monitor {
         })
     }
 
-    async fn conditions(&self) -> Result<Vec<MonitorCondition>> {
-        let conditions = models::MonitorCondition::query()
-            .filter(models::MonitorCondition::monitor_id.eq(self.0.id))
-            .order_by(models::MonitorCondition::sort.asc())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(conditions.into_iter().map(MonitorCondition).collect())
+    async fn conditions(&self, ctx: &Context<'_>) -> Result<Vec<MonitorCondition>> {
+        Ok(loaders::conditions(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(MonitorCondition)
+            .collect())
     }
 
-    async fn probes(&self) -> Result<Vec<Probe>> {
-        let probes = self.0.probes().query().get().await.resolve()?;
-
-        Ok(probes.into_iter().map(Probe).collect())
+    async fn probes(&self, ctx: &Context<'_>) -> Result<Vec<Probe>> {
+        Ok(loaders::probes(ctx, self.0.id).await?.into_iter().map(Probe).collect())
     }
 
     #[graphql(name = "notificationChannels")]
-    async fn notification_channels(&self) -> Result<Vec<NotificationChannel>> {
-        let channels = self.0.notification_channels().query().get().await.resolve()?;
-
-        Ok(channels.into_iter().map(NotificationChannel).collect())
+    async fn notification_channels(&self, ctx: &Context<'_>) -> Result<Vec<NotificationChannel>> {
+        Ok(loaders::channels(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(NotificationChannel)
+            .collect())
     }
 
-    async fn checks(&self) -> Result<Vec<CheckResult>> {
-        let checks = models::CheckResult::query()
-            .filter(models::CheckResult::monitor_id.eq(self.0.id))
-            .order_by(models::CheckResult::checked_at.asc())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(checks.into_iter().map(CheckResult).collect())
+    async fn checks(&self, ctx: &Context<'_>) -> Result<Vec<CheckResult>> {
+        Ok(loaders::checks(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(CheckResult)
+            .collect())
     }
 
-    async fn aggregates(&self) -> Result<Vec<CheckAggregate>> {
-        let aggregates = models::CheckAggregate::query()
-            .filter(models::CheckAggregate::monitor_id.eq(self.0.id))
-            .order_by(models::CheckAggregate::period_start.asc())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(aggregates.into_iter().map(CheckAggregate).collect())
+    async fn aggregates(&self, ctx: &Context<'_>) -> Result<Vec<CheckAggregate>> {
+        Ok(loaders::aggregates(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(CheckAggregate)
+            .collect())
     }
 
     #[graphql(name = "activeMaintenanceWindow")]
-    async fn active_maintenance_window(&self) -> Result<Option<MaintenanceWindow>> {
-        Ok(self
-            .0
-            .active_maintenance_window()
-            .await
-            .resolve()?
-            .map(MaintenanceWindow))
+    async fn active_maintenance_window(&self, ctx: &Context<'_>) -> Result<Option<MaintenanceWindow>> {
+        Ok(loaders::active_window(ctx, self.0.id).await?.map(MaintenanceWindow))
     }
 }
 
@@ -604,12 +594,12 @@ impl NotificationChannel {
         })
     }
 
-    async fn browser(&self) -> Result<Option<BrowserNotificationChannelConfig>> {
+    async fn browser(&self, ctx: &Context<'_>) -> Result<Option<BrowserNotificationChannelConfig>> {
         if self.0.channel_type != enums::NotificationChannelType::Browser {
             return Ok(None);
         }
 
-        let count = self.0.push_subscriptions().count().await.resolve()?;
+        let count = loaders::device_count(ctx, self.0.id).await?;
 
         Ok(Some(BrowserNotificationChannelConfig {
             device_count: i32::try_from(count).unwrap_or(i32::MAX),
@@ -669,17 +659,12 @@ impl MaintenanceWindow {
         Some(self.0.updated_at.into())
     }
 
-    async fn monitors(&self) -> Result<Vec<Monitor>> {
-        let monitors = self
-            .0
-            .monitors()
-            .query()
-            .filter(models::Monitor::not_deleted())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(monitors.into_iter().map(Monitor).collect())
+    async fn monitors(&self, ctx: &Context<'_>) -> Result<Vec<Monitor>> {
+        Ok(loaders::window_monitors(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(Monitor)
+            .collect())
     }
 }
 
@@ -752,10 +737,12 @@ impl ScheduledReport {
         Some(self.0.updated_at.into())
     }
 
-    async fn monitors(&self) -> Result<Vec<Monitor>> {
-        let monitors = self.0.monitors().query().get().await.resolve()?;
-
-        Ok(monitors.into_iter().map(Monitor).collect())
+    async fn monitors(&self, ctx: &Context<'_>) -> Result<Vec<Monitor>> {
+        Ok(loaders::report_monitors(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(Monitor)
+            .collect())
     }
 }
 
@@ -775,13 +762,8 @@ impl StatusPageListing {
         self.0.sort
     }
 
-    async fn monitor(&self) -> Result<Option<Monitor>> {
-        Ok(
-            models::Monitor::first_where(models::Monitor::id.eq(self.0.monitor_id) & models::Monitor::not_deleted())
-                .await
-                .resolve()?
-                .map(Monitor),
-        )
+    async fn monitor(&self, ctx: &Context<'_>) -> Result<Option<Monitor>> {
+        Ok(loaders::monitor(ctx, self.0.monitor_id).await?.map(Monitor))
     }
 }
 
@@ -843,28 +825,24 @@ impl Incident {
     }
 
     #[graphql(name = "statusPage")]
-    async fn status_page(&self) -> Result<Option<StatusPage>> {
-        Ok(models::StatusPage::find(self.0.status_page_id)
-            .await
-            .resolve()?
-            .map(StatusPage))
+    async fn status_page(&self, ctx: &Context<'_>) -> Result<Option<StatusPage>> {
+        Ok(loaders::status_page(ctx, self.0.status_page_id).await?.map(StatusPage))
     }
 
-    async fn updates(&self) -> Result<Vec<IncidentUpdate>> {
-        let updates = models::IncidentUpdate::query()
-            .filter(models::IncidentUpdate::incident_id.eq(self.0.id))
-            .order_by(models::IncidentUpdate::posted_at.asc())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(updates.into_iter().map(IncidentUpdate).collect())
+    async fn updates(&self, ctx: &Context<'_>) -> Result<Vec<IncidentUpdate>> {
+        Ok(loaders::updates(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(IncidentUpdate)
+            .collect())
     }
 
-    async fn monitors(&self) -> Result<Vec<Monitor>> {
-        let monitors = self.0.monitors().query().get().await.resolve()?;
-
-        Ok(monitors.into_iter().map(Monitor).collect())
+    async fn monitors(&self, ctx: &Context<'_>) -> Result<Vec<Monitor>> {
+        Ok(loaders::incident_monitors(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(Monitor)
+            .collect())
     }
 }
 
@@ -943,8 +921,12 @@ impl StatusPage {
         self.0.public_url()
     }
 
-    async fn health(&self) -> Result<StatusPageHealth> {
-        Ok(self.0.health().await.resolve()?.into())
+    async fn health(&self, ctx: &Context<'_>) -> Result<StatusPageHealth> {
+        let health = loaders::health(ctx, self.0.id).await?;
+
+        Ok(health
+            .unwrap_or_else(|| enums::StatusPageHealth::from_statuses(&[], &[]))
+            .into())
     }
 
     async fn created_at(&self) -> Option<DateTime> {
@@ -955,27 +937,28 @@ impl StatusPage {
         Some(self.0.updated_at.into())
     }
 
-    async fn listings(&self) -> Result<Vec<StatusPageListing>> {
-        let listings = models::StatusPageMonitor::query()
-            .filter(models::StatusPageMonitor::status_page_id.eq(self.0.id))
-            .order_by(models::StatusPageMonitor::sort.asc())
-            .get()
-            .await
-            .resolve()?;
-
-        Ok(listings.into_iter().map(StatusPageListing).collect())
+    async fn listings(&self, ctx: &Context<'_>) -> Result<Vec<StatusPageListing>> {
+        Ok(loaders::listings(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(StatusPageListing)
+            .collect())
     }
 
-    async fn monitors(&self) -> Result<Vec<Monitor>> {
-        let monitors = self.0.monitors().query().get().await.resolve()?;
-
-        Ok(monitors.into_iter().map(Monitor).collect())
+    async fn monitors(&self, ctx: &Context<'_>) -> Result<Vec<Monitor>> {
+        Ok(loaders::page_monitors(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(Monitor)
+            .collect())
     }
 
-    async fn incidents(&self) -> Result<Vec<Incident>> {
-        let incidents = self.0.incidents().get().await.resolve()?;
-
-        Ok(incidents.into_iter().map(Incident).collect())
+    async fn incidents(&self, ctx: &Context<'_>) -> Result<Vec<Incident>> {
+        Ok(loaders::incidents(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(Incident)
+            .collect())
     }
 }
 

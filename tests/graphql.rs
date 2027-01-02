@@ -602,3 +602,168 @@ async fn clearing_statistics_resets_history_and_alerting(app: Application) -> la
 
     Ok(())
 }
+
+async fn seed_graph(app: &Application, token: &str, index: usize) -> laravel::Result<()> {
+    let create = |query: String| async move {
+        let response = graphql(app, token, &query, json!({})).await;
+        assert!(response["errors"].is_null(), "{response}");
+        response["data"]["created"]["id"].as_str().unwrap().to_string()
+    };
+
+    let monitor = create(format!(
+        r#"mutation {{ created: createMonitor(input: {{ name: "M{index}", type: Http, target: "https://example.com" }}) {{ id }} }}"#
+    ))
+    .await;
+    let channel = create(format!(
+        r#"mutation {{ created: createNotificationChannel(input: {{ name: "C{index}", type: Browser }}) {{ id }} }}"#
+    ))
+    .await;
+    create(format!(
+        r#"mutation {{ created: syncMonitorChannels(monitorId: "{monitor}", channelIds: ["{channel}"]) {{ id }} }}"#
+    ))
+    .await;
+    let page = create(format!(
+        r#"mutation {{ created: createStatusPage(input: {{ name: "P{index}", slug: "p{index}", monitorIds: ["{monitor}"] }}) {{ id }} }}"#
+    ))
+    .await;
+    create(format!(
+        r#"mutation {{ created: createIncident(input: {{ statusPageId: "{page}", title: "I", message: "m", monitorIds: ["{monitor}"] }}) {{ id }} }}"#
+    ))
+    .await;
+    create(format!(
+        r#"mutation {{ created: createScheduledReport(input: {{ name: "R", recipients: ["a@example.com"], scope: Monitors, monitorIds: ["{monitor}"] }}) {{ id }} }}"#
+    ))
+    .await;
+    create(format!(
+        r#"mutation {{ created: startMonitorMaintenance(monitorId: "{monitor}", title: "W{index}") {{ id }} }}"#
+    ))
+    .await;
+
+    let probe = Probe::query().first_or_fail().await?;
+    create!(app::models::CheckResult {
+        monitor_id: monitor.parse::<laravel::str::Uuid>().unwrap(),
+        probe_id: probe.id,
+        checked_at: laravel::now().timestamp(),
+        success: true,
+        latency_ms: 10,
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn relations_load_in_batches(app: Application) -> laravel::Result<()> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let _queue = queue::fake();
+    let token = token().await?;
+    create!(Probe {
+        slug: "eu",
+        name: "Europe",
+        queue: "probe-eu",
+        enabled: true,
+        is_default: true,
+    })
+    .await?;
+
+    let queries = Arc::new(AtomicUsize::new(0));
+    let counter = queries.clone();
+    laravel::db::listen(move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let query = r#"{
+        monitors {
+            name status uptime { oneHour } conditions { expression } probes { slug }
+            notificationChannels { browser { deviceCount } } checks { probe { slug } }
+            aggregates { id } activeMaintenanceWindow { title }
+        }
+        maintenanceWindows { monitors { name } }
+        scheduledReports { monitors { name } }
+        statusPages {
+            health listings { monitor { name } } monitors { name }
+            incidents { statusPage { slug } updates { message } monitors { name } }
+        }
+    }"#;
+
+    seed_graph(&app, &token, 0).await?;
+    queries.store(0, Ordering::SeqCst);
+    let one = graphql(&app, &token, query, json!({})).await;
+    let for_one = queries.load(Ordering::SeqCst);
+    assert!(one["errors"].is_null(), "{one}");
+
+    for index in 1..5 {
+        seed_graph(&app, &token, index).await?;
+    }
+    queries.store(0, Ordering::SeqCst);
+    let many = graphql(&app, &token, query, json!({})).await;
+    let for_many = queries.load(Ordering::SeqCst);
+    assert!(many["errors"].is_null(), "{many}");
+    assert!(for_one > 10);
+    assert_eq!(for_one, for_many);
+
+    let data = &many["data"];
+    assert_eq!(data["monitors"].as_array().unwrap().len(), 5);
+    for monitor in data["monitors"].as_array().unwrap() {
+        let name = monitor["name"].as_str().unwrap();
+        assert_eq!(monitor["status"], "Maintenance");
+        assert_eq!(monitor["activeMaintenanceWindow"]["title"], name.replace('M', "W"));
+        assert_eq!(monitor["uptime"]["oneHour"], 100.0);
+        assert_eq!(monitor["conditions"].as_array().unwrap().len(), 2);
+        assert_eq!(monitor["probes"][0]["slug"], "eu");
+        assert_eq!(monitor["notificationChannels"][0]["browser"]["deviceCount"], 0);
+        assert_eq!(monitor["checks"][0]["probe"]["slug"], "eu");
+    }
+    for page in data["statusPages"].as_array().unwrap() {
+        let name = &page["monitors"][0]["name"];
+        assert_eq!(&page["listings"][0]["monitor"]["name"], name);
+        assert_eq!(&page["incidents"][0]["monitors"][0]["name"], name);
+        assert_eq!(page["incidents"][0]["updates"][0]["message"], "m");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn oversized_queries_and_batches_are_rejected(app: Application) -> laravel::Result<()> {
+    let token = token().await?;
+
+    let mut nested = String::from("id");
+    for _ in 0..8 {
+        nested = format!("activeMaintenanceWindow {{ monitors {{ {nested} }} }}");
+    }
+    let deep = graphql(&app, &token, &format!("{{ monitors {{ {nested} }} }}"), json!({})).await;
+    assert_eq!(deep["errors"][0]["message"], "Query is nested too deep.");
+
+    let fields: String = (0..app::graphql::MAX_COMPLEXITY)
+        .map(|i| format!("f{i}: id "))
+        .collect();
+    let complex = graphql(&app, &token, &format!("{{ monitors {{ {fields} }} }}"), json!({})).await;
+    assert_eq!(complex["errors"][0]["message"], "Query is too complex.");
+
+    let mut of_type = String::from("name");
+    for _ in 0..7 {
+        of_type = format!("name ofType {{ {of_type} }}");
+    }
+    let introspection = format!("{{ __schema {{ types {{ fields {{ args {{ type {{ {of_type} }} }} }} }} }} }}");
+    let introspected = graphql(&app, &token, &introspection, json!({})).await;
+    assert!(introspected["errors"].is_null(), "{introspected}");
+
+    let operation = json!({ "query": "{ probes { id } }" });
+    let batch = app
+        .post("/graphql")
+        .token(&token)
+        .json(vec![operation.clone(); 2])
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(batch.as_array().unwrap().len(), 2);
+    app.post("/graphql")
+        .token(&token)
+        .json(vec![operation; app::graphql::MAX_BATCH + 1])
+        .await
+        .assert_status(400);
+
+    Ok(())
+}

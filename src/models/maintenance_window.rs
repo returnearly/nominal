@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::db::Condition;
 use laravel::model::{BelongsToMany, Relation as _, model};
 use laravel::str::Uuid;
@@ -35,6 +37,30 @@ impl MaintenanceWindow {
     pub fn covers(monitor_id: Uuid) -> Condition {
         MaintenanceWindow::applies_to_all.eq(true)
             | MaintenanceWindow::monitors.exists_where(Monitor::id.eq(monitor_id))
+    }
+
+    /// The newest active window covering each given monitor.
+    pub async fn active_for(monitor_ids: Vec<Uuid>) -> laravel::Result<HashMap<Uuid, MaintenanceWindow>> {
+        if monitor_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let windows = MaintenanceWindow::query()
+            .filter(MaintenanceWindow::active())
+            .with(MaintenanceWindow::monitors)
+            .order_by(MaintenanceWindow::starts_at.desc())
+            .get()
+            .await?;
+
+        Ok(monitor_ids
+            .into_iter()
+            .filter_map(|id| {
+                windows
+                    .iter()
+                    .find(|window| window.applies_to_all || window.monitors.iter().any(|monitor| monitor.id == id))
+                    .map(|window| (id, window.clone()))
+            })
+            .collect())
     }
 
     pub fn is_active_at(&self, at: Timestamp) -> bool {

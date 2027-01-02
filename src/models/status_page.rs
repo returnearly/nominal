@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use laravel::db::Condition;
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsToMany, HasMany, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use crate::enums::{StatusPageHealth, StatusPageTheme};
-use crate::models::{Incident, Monitor, StatusPageMonitor};
+use crate::enums::{MonitorStatus, StatusPageHealth, StatusPageTheme};
+use crate::models::{Incident, MaintenanceWindow, Monitor, StatusPageMonitor};
 
 #[model]
 pub struct StatusPage {
@@ -110,22 +112,42 @@ impl StatusPage {
             == Self::normalize_domain(Some(&app_host)).unwrap_or_default()
     }
 
-    pub async fn health(&self) -> laravel::Result<StatusPageHealth> {
-        let monitors = self.monitors().query().get().await?;
-        let mut statuses = Vec::new();
-
-        for monitor in monitors.iter().filter(|monitor| monitor.enabled) {
-            statuses.push(monitor.effective_status().await?);
-        }
-
-        let incidents: Vec<_> = self
-            .incidents()
+    /// The health of each given page, loaded with a fixed number of queries.
+    pub async fn health_of(ids: Vec<Uuid>) -> laravel::Result<HashMap<Uuid, StatusPageHealth>> {
+        let pages = StatusPage::query()
+            .filter(StatusPage::id.is_in(ids))
+            .with((StatusPage::monitors, StatusPage::incidents))
             .get()
-            .await?
+            .await?;
+        let monitor_ids = pages
             .iter()
-            .map(|incident| (incident.is_active(), incident.is_maintenance(), incident.impact))
+            .flat_map(|page| page.monitors.iter().map(|monitor| monitor.id))
             .collect();
+        let windows = MaintenanceWindow::active_for(monitor_ids).await?;
 
-        Ok(StatusPageHealth::from_statuses(&statuses, &incidents))
+        Ok(pages
+            .iter()
+            .map(|page| {
+                let statuses: Vec<_> = page
+                    .monitors
+                    .iter()
+                    .filter(|monitor| monitor.enabled)
+                    .map(|monitor| {
+                        if windows.contains_key(&monitor.id) {
+                            MonitorStatus::Maintenance
+                        } else {
+                            monitor.status
+                        }
+                    })
+                    .collect();
+                let incidents: Vec<_> = page
+                    .incidents
+                    .iter()
+                    .map(|incident| (incident.is_active(), incident.is_maintenance(), incident.impact))
+                    .collect();
+
+                (page.id, StatusPageHealth::from_statuses(&statuses, &incidents))
+            })
+            .collect())
     }
 }
