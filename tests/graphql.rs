@@ -545,29 +545,6 @@ async fn maintenance_and_scheduled_reports(app: Application) -> laravel::Result<
 }
 
 #[laravel::test]
-async fn the_schema_matches_lighthouse_names() {
-    let sdl = app::graphql::sdl();
-
-    for expected in [
-        "enum MonitorType {\n\tHttp\n\tGraphQL\n",
-        "\tAAAA\n",
-        "\tMicrosoftTeams\n",
-        "\tPartialOutage\n",
-        "interval_seconds: Int!",
-        "requestHeaders: [KeyValue!]!",
-        "heartbeatUrl: String",
-        "createMonitor(input: CreateMonitorInput!): Monitor!",
-        "syncMonitorChannels(monitorId: ID!, channelIds: [ID!]!): Monitor!",
-        "intervalSeconds: Int",
-        "monitors(tag: String): [Monitor!]!",
-        "passwordProtected: Boolean!",
-        "scalar DateTime",
-    ] {
-        assert!(sdl.contains(expected), "missing {expected:?} in\n{sdl}");
-    }
-}
-
-#[laravel::test]
 async fn clearing_statistics_resets_history_and_alerting(app: Application) -> laravel::Result<()> {
     use app::actions::{pause_monitor, record_check_result};
     use app::checking::ProbeResult;

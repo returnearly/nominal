@@ -4278,6 +4278,7 @@ dependencies = [
  "bytes",
  "cbc 0.1.2",
  "chrono",
+ "ece",
  "futures",
  "hex",
  "hickory-proto",
