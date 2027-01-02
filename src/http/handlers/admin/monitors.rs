@@ -2,7 +2,7 @@ use laravel::auth::{Auth, Authenticate};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
-use laravel::validation::Sometimes;
+use laravel::validation::{InvalidInput, Sometimes};
 use serde::Serialize;
 
 use crate::actions::{
@@ -312,6 +312,10 @@ async fn form_page(monitor: Option<Monitor>) -> laravel::Result<Page> {
             monitor => payload,
             types => option_list(MonitorType::ALL.into_iter().map(|item| (item.as_str(), item.label()))),
             methods => option_list(HttpMethod::ALL.into_iter().map(|item| (item.as_str(), item.as_str()))),
+            defaultConditions => MonitorType::ALL
+                .into_iter()
+                .map(|item| (item.as_str(), default_condition_expressions(item)))
+                .collect::<std::collections::BTreeMap<_, _>>(),
             ipFamilies => option_list(IpFamily::ALL.into_iter().map(|item| (item.as_str(), item.as_str()))),
         },
     ))
@@ -322,19 +326,21 @@ async fn form_page(monitor: Option<Monitor>) -> laravel::Result<Page> {
 pub struct StoreMonitor {
     #[validate(required, max_length(255))]
     name: String,
-    description: Sometimes<String>,
-    tags: Sometimes<String>,
+    description: Sometimes<Option<String>>,
+    tags: Sometimes<Option<String>>,
     #[validate(required)]
     #[serde(rename = "type")]
     monitor_type: MonitorType,
-    #[validate(required)]
-    target: String,
-    method: Sometimes<HttpMethod>,
+    #[validate(max_length(255))]
+    target: Option<String>,
+    method: Sometimes<Option<HttpMethod>>,
+    #[validate(min_value(10))]
     interval_seconds: Sometimes<i32>,
+    #[validate(min_value(1), max_value(120))]
     timeout_seconds: Sometimes<i32>,
     ip_family: Sometimes<IpFamily>,
-    request_body: Sometimes<String>,
-    conditions: Sometimes<String>,
+    request_body: Sometimes<Option<String>>,
+    conditions: Sometimes<Option<String>>,
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
@@ -347,7 +353,7 @@ pub async fn store(auth: Auth<User>, form: Valid<StoreMonitor>) -> laravel::Resu
     let _user = require_admin(&auth).await?;
     laravel::abort_if(nominal_config().api_managed, 403)?;
 
-    let monitor = save_monitor(form_to_input(&form, true), None).await?;
+    let monitor = save_monitor(form_to_input(&form, true)?, None).await?;
 
     Ok(Redirect::to(format!("/admin/monitors/{}", monitor.id)).with("status", "Monitor created."))
 }
@@ -356,7 +362,7 @@ pub async fn update(auth: Auth<User>, monitor: Monitor, form: Valid<StoreMonitor
     let _user = require_admin(&auth).await?;
     laravel::abort_if(monitor.is_trashed() || nominal_config().api_managed, 404)?;
 
-    let monitor = save_monitor(form_to_input(&form, false), Some(monitor)).await?;
+    let monitor = save_monitor(form_to_input(&form, false)?, Some(monitor)).await?;
 
     Ok(Redirect::to(format!("/admin/monitors/{}", monitor.id)).with("status", "Monitor saved."))
 }
@@ -385,48 +391,62 @@ pub async fn resume(auth: Auth<User>, mut monitor: Monitor) -> laravel::Result<R
     Ok(Redirect::back().with("status", "Monitor resumed."))
 }
 
-fn form_to_input(form: &StoreMonitor, creating: bool) -> MonitorInput {
+fn form_to_input(form: &StoreMonitor, creating: bool) -> laravel::Result<MonitorInput> {
+    let target = form.target.clone().filter(|target| !target.trim().is_empty());
+    if target.is_none() && form.monitor_type != MonitorType::Heartbeat {
+        return Err(InvalidInput::new()
+            .with("target", "The target field is required.")
+            .into());
+    }
+
     let tags = match &form.tags {
         Sometimes::Present(value) => Some(Some(normalize_tags(
-            &value.split(',').map(str::trim).map(str::to_string).collect::<Vec<_>>(),
+            &value
+                .as_deref()
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
         ))),
         Sometimes::Missing if creating => Some(Some(Vec::new())),
         Sometimes::Missing => None,
     };
 
     let conditions = match &form.conditions {
-        Sometimes::Present(value) => Some(Some(
-            value
+        Sometimes::Present(value) => {
+            let lines: Vec<String> = value
+                .as_deref()
+                .unwrap_or_default()
                 .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
                 .map(str::to_string)
-                .collect(),
-        )),
-        Sometimes::Missing if creating => Some(Some(default_condition_expressions(form.monitor_type))),
+                .collect();
+
+            Some((!lines.is_empty()).then_some(lines))
+        }
+        Sometimes::Missing if creating => Some(None),
         Sometimes::Missing => None,
     };
 
-    MonitorInput {
+    Ok(MonitorInput {
         name: Some(form.name.clone()),
-        description: match &form.description {
-            Sometimes::Present(value) => Some(Some(value.clone())),
-            Sometimes::Missing => None,
-        },
+        description: form.description.present().cloned(),
         tags,
         monitor_type: Some(form.monitor_type),
-        enabled: Some(form.enabled || creating),
+        enabled: Some(form.enabled),
         interval_seconds: form.interval_seconds.present().copied(),
         timeout_seconds: form.timeout_seconds.present().copied(),
         ip_family: form.ip_family.present().copied(),
-        target: Some(form.target.clone()),
-        method: form.method.present().copied(),
-        request_body: form.request_body.present().cloned(),
+        target,
+        method: form.method.present().copied().flatten(),
+        request_body: form.request_body.present().map(|body| body.clone().unwrap_or_default()),
         follow_redirects: Some(form.follow_redirects),
         verify_tls: Some(form.verify_tls),
         conditions,
         ..MonitorInput::default()
-    }
+    })
 }
 
 #[allow(dead_code)]

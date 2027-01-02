@@ -27,7 +27,9 @@ pub struct MonitorInput {
     pub target: Option<String>,
     pub method: Option<HttpMethod>,
     pub request_headers: Option<BTreeMap<String, String>>,
+    /// A blank value clears the body.
     pub request_body: Option<String>,
+    /// A blank value clears the name.
     pub dns_query_name: Option<String>,
     pub dns_query_type: Option<DnsQueryType>,
     /// `Some(None)` clears the slug.
@@ -130,6 +132,7 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
         input
             .request_body
             .or(existing.and_then(|monitor| monitor.request_body.clone()))
+            .filter(|body| !body.trim().is_empty())
     } else {
         None
     };
@@ -137,6 +140,8 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
         input
             .dns_query_name
             .or(existing.and_then(|monitor| monitor.dns_query_name.clone()))
+            .as_deref()
+            .and_then(trimmed)
     } else {
         None
     };
@@ -207,7 +212,11 @@ pub async fn save_monitor(input: MonitorInput, monitor: Option<Monitor>) -> lara
 
     let mut monitor = match monitor {
         Some(mut monitor) => {
-            let target = input.target.unwrap_or_else(|| monitor.target.clone());
+            let target = match (input.target.filter(|target| !target.is_empty()), &heartbeat_token) {
+                (Some(target), _) => target,
+                (None, Some(token)) if heartbeat && monitor.target.is_empty() => format!("/api/heartbeat/{token}"),
+                (None, _) => monitor.target.clone(),
+            };
 
             update!(monitor {
                 name,
