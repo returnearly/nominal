@@ -74,3 +74,34 @@ async fn token(
 
     Ok(0)
 }
+
+const MIGRATIONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/migration_names.rs"));
+
+/// Exit successfully once the database answers and every migration has run
+#[command("nominal:ready")]
+async fn ready(console: &mut Console) -> laravel::Result<u8> {
+    let connection = laravel::db::default_connection()?;
+
+    if !connection.schema().has_table("migrations").await? {
+        console.error("The database has not been migrated.");
+
+        return Ok(1);
+    }
+
+    let ran: Vec<String> = laravel::db::table("migrations").pluck("migration").await?;
+    let pending: Vec<&str> = MIGRATIONS
+        .iter()
+        .copied()
+        .filter(|name| !ran.iter().any(|ran| ran == name))
+        .collect();
+
+    if !pending.is_empty() {
+        console.error(format!("Pending migrations: {}", pending.join(", ")));
+
+        return Ok(1);
+    }
+
+    console.line("Ready.");
+
+    Ok(0)
+}

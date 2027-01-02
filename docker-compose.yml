@@ -5,109 +5,108 @@ x-nominal-environment: &nominal-environment
     APP_ENV: local
     APP_DEBUG: 'true'
     APP_URL: 'http://localhost:${EMDASH_PORT:-8000}'
-    APP_KEY: ${APP_KEY}
+    APP_KEY: ${APP_KEY:-}
+    NOMINAL_APP_KEY_FILE: /app/database/app.key
     APP_BASE_PATH: /app
+    LOG_CHANNEL: stderr
     PROBE_REGION: local
-    DATABASE_URL: sqlite:///app/database/database.sqlite
+    DATABASE_URL: 'sqlite:///app/database/database.sqlite?mode=rwc&journal_mode=wal&synchronous=normal'
     CACHE_STORE: redis
+    SESSION_DRIVER: database
     QUEUE_CONNECTION: database
     BROADCAST_CONNECTION: reverb
-    REDIS_HOST: redis
-    REDIS_PORT: 6379
+    REDIS_URL: redis://redis:6379
     REVERB_APP_ID: nominal
     REVERB_APP_KEY: ${REVERB_APP_KEY:-nominal-key}
     REVERB_APP_SECRET: ${REVERB_APP_SECRET:-nominal-secret}
+    REVERB_HOST: reverb
+    REVERB_PORT: 8080
+    REVERB_SCHEME: http
     SERVER_HOST: 0.0.0.0
     SERVER_PORT: 8080
-    INTERFACE_AUTH: none
+    INTERFACE_AUTH: ${INTERFACE_AUTH:-none}
+
+x-nominal-volumes: &nominal-volumes
+    - sqlite-data:/app/database
+    - storage-data:/app/storage
+
+x-nominal-service: &nominal-service
+    image: ${NOMINAL_IMAGE:-returnearly/nominal:local}
+    pull_policy: never
+    volumes: *nominal-volumes
 
 services:
-    app:
+    migrate:
+        <<: *nominal-service
         build:
             context: .
             dockerfile: docker/Dockerfile
             target: development
-        image: returnearly/nominal:local
+        restart: 'no'
+        command: ['sh', '/app/deploy/railway/migrate.sh']
+        environment: *nominal-environment
+        healthcheck:
+            disable: true
+        depends_on:
+            redis:
+                condition: service_healthy
+
+    app:
+        <<: *nominal-service
         restart: always
         ports:
             - '${EMDASH_PORT:-8000}:8080'
         environment:
             <<: *nominal-environment
-            REVERB_HOST: reverb
-            REVERB_PORT: 8080
-            REVERB_SCHEME: http
+            NOMINAL_PROCESS: web
             REVERB_CLIENT_HOST: localhost
             REVERB_CLIENT_PORT: ${EMDASH_REVERB_PORT:-8080}
             REVERB_CLIENT_SCHEME: http
         command: ['sh', '/app/deploy/railway/web.sh']
-        healthcheck:
-            test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/up']
-            interval: 10s
-            timeout: 3s
-            retries: 3
-            start_period: 20s
-        volumes:
-            - sqlite-data:/app/database
-            - storage-data:/app/storage
         depends_on:
-            redis:
-                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
 
     worker:
-        image: returnearly/nominal:local
+        <<: *nominal-service
         restart: always
-        deploy:
-            replicas: 2
+        stop_grace_period: 30s
         cap_add:
             - NET_RAW
         command: ['sh', '/app/deploy/railway/worker.sh']
         environment:
             <<: *nominal-environment
-            REVERB_HOST: reverb
-            REVERB_PORT: 8080
-            REVERB_SCHEME: http
-        volumes:
-            - sqlite-data:/app/database
-            - storage-data:/app/storage
+            NOMINAL_PROCESS: worker
+            NOMINAL_WORKER_CONCURRENCY: ${NOMINAL_WORKER_CONCURRENCY:-1}
         depends_on:
-            redis:
-                condition: service_healthy
-            app:
-                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
 
     scheduler:
-        image: returnearly/nominal:local
+        <<: *nominal-service
         restart: always
         command: ['sh', '/app/deploy/railway/scheduler.sh']
         environment:
             <<: *nominal-environment
-        volumes:
-            - sqlite-data:/app/database
-            - storage-data:/app/storage
+            NOMINAL_PROCESS: scheduler
         depends_on:
-            redis:
-                condition: service_healthy
-            app:
-                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
 
     reverb:
-        image: returnearly/nominal:local
-        command: ['nominal', 'reverb:start', '--host=0.0.0.0', '--port=8080']
+        <<: *nominal-service
+        restart: always
+        command: ['sh', '/app/deploy/railway/reverb.sh']
         environment:
             <<: *nominal-environment
-            REVERB_HOST: localhost
-            REVERB_PORT: '${EMDASH_REVERB_PORT:-8080}'
-            REVERB_SCHEME: http
+            NOMINAL_PROCESS: reverb
             REVERB_SERVER_HOST: 0.0.0.0
             REVERB_SERVER_PORT: 8080
-        volumes:
-            - sqlite-data:/app/database
-            - storage-data:/app/storage
         ports:
             - '${EMDASH_REVERB_PORT:-8080}:8080'
         depends_on:
-            redis:
-                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
 
     redis:
         image: redis:8-alpine
@@ -119,6 +118,7 @@ services:
             timeout: 3s
             retries: 3
             start_period: 5s
+            start_interval: 1s
 
 volumes:
     sqlite-data:

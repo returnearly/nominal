@@ -13,7 +13,7 @@ COPY public ./public
 
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM rust:1.100-bookworm AS builder
+FROM rust:1.100-bookworm AS builder
 
 WORKDIR /app
 
@@ -21,19 +21,27 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock rustfmt.toml build.rs ./
+ENV CARGO_BUILD_BUILD_DIR=/app/target
+# CI builds with the faster `dev` profile; published images keep `release`.
+ARG CARGO_PROFILE=release
+
+# Build dependencies in their own layer so source changes reuse them.
+COPY Cargo.toml Cargo.lock ./
 COPY .cargo ./.cargo
+RUN mkdir src \
+    && echo 'fn main() {}' | tee src/main.rs > build.rs \
+    && touch src/lib.rs \
+    && cargo build --locked --profile "$CARGO_PROFILE" \
+    && rm -rf src build.rs
+
+COPY rustfmt.toml build.rs ./
 COPY src ./src
 COPY database ./database
 COPY graphql ./graphql
-COPY resources ./resources
-COPY public ./public
 
-COPY --from=assets /app/public/build ./public/build
-
-ENV CARGO_BUILD_BUILD_DIR=/app/target
-RUN cargo build --release \
-    && test -x /app/target/release/nominal
+RUN touch src/main.rs src/lib.rs build.rs \
+    && cargo build --locked --profile "$CARGO_PROFILE" \
+    && cp "$(find /app/target -maxdepth 2 -name nominal -type f)" /nominal
 
 FROM debian:bookworm-slim AS runtime
 
@@ -48,7 +56,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=builder /app/target/release/nominal /usr/local/bin/nominal
+COPY --from=builder /nominal /usr/local/bin/nominal
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/resources/views ./resources/views
 COPY deploy ./deploy
@@ -67,8 +75,10 @@ ENV APP_ENV=production \
     APP_BASE_PATH=/app
 
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${SERVER_PORT}${HEALTHCHECK_PATH}" >/dev/null || exit 1
+# One image runs the web, worker, scheduler, and Reverb processes.
+# NOMINAL_PROCESS selects which health check to use.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 \
+    CMD ["sh", "/app/deploy/railway/healthcheck.sh"]
 
 CMD ["nominal"]
 
@@ -80,8 +90,3 @@ ENV APP_ENV=local \
 FROM runtime AS production
 
 ENV LOG_CHANNEL=stderr
-
-# One image runs the web, worker, scheduler, and Reverb processes.
-# NOMINAL_PROCESS selects which health check path to use.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=180s --retries=3 \
-    CMD ["sh", "/app/deploy/railway/healthcheck.sh"]

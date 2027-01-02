@@ -30,19 +30,13 @@ export default defineRailway(() => {
         APP_URL: { value: 'https://${{web.RAILWAY_PUBLIC_DOMAIN}}' },
         LOG_CHANNEL: 'stderr',
         LOG_LEVEL: 'info',
-        DB_CONNECTION: 'pgsql',
-        DB_URL: db.env.DATABASE_URL,
-        DB_SSLMODE: 'disable',
+        DATABASE_URL: db.env.DATABASE_URL,
         CACHE_STORE: 'redis',
-        REDIS_CLIENT: 'phpredis',
         REDIS_URL: cache.env.REDIS_URL,
         SESSION_DRIVER: 'database',
         QUEUE_CONNECTION: 'database',
         BROADCAST_CONNECTION: 'reverb',
         PROBE_REGION: 'local',
-        OCTANE_SERVER: 'frankenphp',
-        AUTORUN_ENABLED: 'false',
-        SSL_MODE: 'off',
         INTERFACE_AUTH: 'login',
         MAIL_MAILER: 'log',
         MAIL_FROM_ADDRESS: 'alerts@nominal.local',
@@ -57,8 +51,8 @@ export default defineRailway(() => {
     const web = service('web', {
         source,
         build: imageBuild,
-        start: 'sh /var/www/html/deploy/railway/web.sh',
-        preDeploy: 'sh /var/www/html/deploy/railway/migrate.sh',
+        start: 'sh /app/deploy/railway/web.sh',
+        preDeploy: 'sh /app/deploy/railway/migrate.sh',
         healthcheck: '/up',
         healthcheckTimeout: 300,
         deploy: { preDeployTimeoutSeconds: 300 },
@@ -89,18 +83,19 @@ export default defineRailway(() => {
     const worker = service('worker', {
         source,
         build: imageBuild,
-        start: 'sh /var/www/html/deploy/railway/worker.sh',
+        start: 'sh /app/deploy/railway/worker.sh',
         env: {
             ...runtime,
             ...secrets,
             NOMINAL_PROCESS: 'worker',
+            NOMINAL_WORKER_CONCURRENCY: '1',
         },
     });
 
     const scheduler = service('scheduler', {
         source,
         build: imageBuild,
-        start: 'sh /var/www/html/deploy/railway/scheduler.sh',
+        start: 'sh /app/deploy/railway/scheduler.sh',
         env: {
             ...runtime,
             ...secrets,
@@ -111,7 +106,7 @@ export default defineRailway(() => {
     const reverb = service('reverb', {
         source,
         build: imageBuild,
-        start: 'php artisan reverb:start --host=0.0.0.0 --port=8080',
+        start: 'sh /app/deploy/railway/reverb.sh',
         networking: {
             serviceDomains: {
                 '<hasDomain>:8080': { port: 8080 },

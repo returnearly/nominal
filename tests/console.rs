@@ -136,3 +136,14 @@ async fn token_command_prints_a_sanctum_token(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test]
+async fn ready_command_fails_while_migrations_are_pending(app: Application) -> laravel::Result<()> {
+    app.command("nominal:ready").await.assert_successful();
+
+    laravel::db::query!("DELETE FROM migrations").delete().await?;
+
+    app.command("nominal:ready").await.assert_failed();
+
+    Ok(())
+}

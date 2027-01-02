@@ -5,12 +5,16 @@ on:
         branches: [master]
     pull_request:
 
+permissions:
+    contents: read
+
 concurrency:
-    group: tests-${{ github.ref }}
+    group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     rust:
+        name: Rust
         runs-on: ubuntu-latest
         services:
             postgres:
@@ -28,25 +32,85 @@ jobs:
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
+            # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
             DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
         steps:
             - uses: actions/checkout@v7
+
             - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Check formatting
+              run: cargo fmt --check
+
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
             - name: Test
               run: cargo test
 
     frontend:
+        name: Frontend
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
+
             - uses: actions/setup-node@v7
               with:
                   node-version: 24
                   cache: npm
-            - run: npm ci
-            - run: npm run types:check
-            - run: npm run build
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check
+
+            - name: Build assets
+              run: npm run build
+
+    docker:
+        name: Docker
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: docker/setup-buildx-action@v4
+
+            - name: Build image
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  file: docker/Dockerfile
+                  target: development
+                  build-args: CARGO_PROFILE=dev
+                  tags: returnearly/nominal:local
+                  load: true
+                  cache-from: type=gha,scope=smoke
+                  cache-to: type=gha,mode=max,scope=smoke
+
+            - name: Boot Compose
+              run: sh docker/smoke-test.sh
+
+    # The single check that branch protection requires.
+    tests:
+        if: always()
+        needs: [rust, frontend, docker]
+        runs-on: ubuntu-latest
+        steps:
+            - name: Require every job to pass
+              env:
+                  RESULTS: ${{ join(needs.*.result, ' ') }}
+              run: |
+                  for result in $RESULTS; do
+                      test "$result" = success
+                  done
