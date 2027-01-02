@@ -24,15 +24,17 @@ pub async fn apply_interface_auth(auth: Auth<User>, request: Request, next: Next
     Ok(next.run(request).await)
 }
 
+/// Every request needs a valid assertion, so access ends with the Cloudflare Access session.
 async fn authenticate_cloudflare(request: &Request, auth: &Auth<User>) -> laravel::Result<()> {
-    if auth.check().await? {
-        return Ok(());
-    }
-
     let config = laravel::config().section::<CloudflareAccess>().clone();
-    laravel::abort_unless(config.enabled, 401)?;
+    laravel::abort_unless(config.enabled && config.admin_enabled, 401)?;
 
-    let Some(audience) = config.audience.as_deref().filter(|value| !value.trim().is_empty()) else {
+    let Some(audience) = config
+        .audience
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
         return Err(laravel::abort(401));
     };
 
@@ -41,9 +43,9 @@ async fn authenticate_cloudflare(request: &Request, auth: &Auth<User>) -> larave
     };
 
     let claims = crate::http::cloudflare::validate_access_token(assertion, &config, audience).await?;
-    let email = claims.email.or(claims.common_name).ok_or_else(|| laravel::abort(401))?;
+    let email = claims.user_email().ok_or_else(|| laravel::abort(401))?;
 
-    provision_cloudflare_user(auth, &email, claims.name.as_deref()).await?;
+    provision_cloudflare_user(auth, email, claims.name.as_deref()).await?;
 
     Ok(())
 }

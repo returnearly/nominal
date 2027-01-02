@@ -1,5 +1,6 @@
 use laravel::auth::Auth;
 use laravel::model::create;
+use laravel::str::Str;
 
 use crate::config::Nominal;
 use crate::models::User;
@@ -12,55 +13,57 @@ pub async fn ensure_anonymous_operator(auth: &Auth<User>) -> laravel::Result<Use
 
     let config = laravel::config().section::<Nominal>().clone();
     let email = config.operator_email.trim();
-    let name = config.operator_name.trim();
-
-    let user = match User::query().filter(User::email.eq(email)).first().await? {
-        Some(user) => user,
-        None => {
-            create!(User {
-                name: if name.is_empty() { "Operator" } else { name },
-                email,
-                password: laravel::str::random(32).as_str(),
-                email_verified_at: laravel::now(),
-            })
-            .await?
-        }
+    let name = match config.operator_name.trim() {
+        "" => "Operator",
+        name => name,
     };
+    let user = find_or_provision(email, name).await?;
 
     auth.login(&user).await?;
 
     Ok(user)
 }
 
-/// Creates or updates a Cloudflare Access user and signs them into the session.
+/// Finds or creates the user behind a Cloudflare Access identity and signs them in.
 pub async fn provision_cloudflare_user(auth: &Auth<User>, email: &str, name: Option<&str>) -> laravel::Result<User> {
     let email = email.trim().to_ascii_lowercase();
     laravel::abort_if(email.is_empty(), 401)?;
 
-    let display = name
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(email.as_str());
+    if let Some(user) = auth.user().await?
+        && user.email == email
+    {
+        return Ok(user);
+    }
 
-    let user = match User::query().filter(User::email.eq(&email)).first().await? {
-        Some(mut user) => {
-            if user.name != display {
-                laravel::model::update!(user { name: display }).await?;
-            }
-            user
-        }
-        None => {
-            create!(User {
-                name: display,
-                email: email.as_str(),
-                password: laravel::str::random(32).as_str(),
-                email_verified_at: laravel::now(),
-            })
-            .await?
-        }
+    let name = match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_string(),
+        None => email
+            .split('@')
+            .next()
+            .unwrap_or_default()
+            .replace(['.', '_', '-'], " ")
+            .headline(),
     };
+    let user = find_or_provision(&email, &name).await?;
 
     auth.login(&user).await?;
 
     Ok(user)
+}
+
+async fn find_or_provision(email: &str, name: &str) -> laravel::Result<User> {
+    if let Some(user) = User::query().filter(User::email.eq(email)).first().await? {
+        return Ok(user);
+    }
+
+    User::first_or_create(
+        User::email.eq(email),
+        create!(User {
+            name,
+            password: laravel::str::random(32).as_str(),
+            email_verified_at: laravel::now(),
+            ..
+        }),
+    )
+    .await
 }

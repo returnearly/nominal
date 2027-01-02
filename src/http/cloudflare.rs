@@ -1,43 +1,38 @@
-use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
-use once_cell::sync::Lazy;
-use serde::Deserialize;
+use laravel::cache;
+use laravel::http::client;
+use serde::{Deserialize, Serialize};
 
 use crate::config::CloudflareAccess;
+
+const REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AccessClaims {
     pub email: Option<String>,
-    pub common_name: Option<String>,
+    pub sub: Option<String>,
     pub name: Option<String>,
-    pub aud: Aud,
-    pub exp: u64,
+    pub exp: i64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-pub enum Aud {
-    One(String),
-    Many(Vec<String>),
-}
+impl AccessClaims {
+    /// Service tokens carry a `common_name` and an empty subject, and never sign in to the admin.
+    pub fn user_email(&self) -> Option<&str> {
+        self.sub.as_deref().filter(|sub| !sub.trim().is_empty())?;
 
-impl Aud {
-    fn contains(&self, audience: &str) -> bool {
-        match self {
-            Self::One(value) => value == audience,
-            Self::Many(values) => values.iter().any(|value| value == audience),
-        }
+        self.email.as_deref().map(str::trim).filter(|email| email.contains('@'))
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Jwks {
     keys: Vec<Jwk>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Jwk {
     kid: String,
     n: String,
@@ -45,12 +40,11 @@ struct Jwk {
     kty: String,
 }
 
-struct CachedJwks {
-    fetched_at: Instant,
-    body: String,
+impl Jwks {
+    fn key(&self, kid: &str) -> Option<&Jwk> {
+        self.keys.iter().find(|key| key.kid == kid && key.kty == "RSA")
+    }
 }
-
-static JWKS_CACHE: Lazy<Mutex<Option<CachedJwks>>> = Lazy::new(|| Mutex::new(None));
 
 /// Validates a Cloudflare Access JWT against the team's JWKS and audience.
 pub async fn validate_access_token(
@@ -59,55 +53,58 @@ pub async fn validate_access_token(
     audience: &str,
 ) -> laravel::Result<AccessClaims> {
     let header = decode_header(token).map_err(|_| laravel::abort(401))?;
+    laravel::abort_unless(header.alg == Algorithm::RS256, 401)?;
     let kid = header.kid.ok_or_else(|| laravel::abort(401))?;
-    let jwks = fetch_jwks(config).await?;
-    let jwk = jwks
-        .keys
-        .iter()
-        .find(|key| key.kid == kid && key.kty == "RSA")
-        .ok_or_else(|| laravel::abort(401))?;
+    let jwk = signing_key(config, &kid).await?;
     let key = DecodingKey::from_rsa_components(&jwk.n, &jwk.e).map_err(|_| laravel::abort(401))?;
 
     let mut validation = Validation::new(Algorithm::RS256);
     validation.leeway = config.clock_leeway;
+    validation.validate_nbf = true;
+    validation.set_required_spec_claims(&["exp", "iss", "aud"]);
     validation.set_issuer(&[config.issuer()]);
-    validation.validate_aud = false;
+    validation.set_audience(&[audience]);
 
-    let data = decode::<AccessClaims>(token, &key, &validation).map_err(|_| laravel::abort(401))?;
-    laravel::abort_unless(data.claims.aud.contains(audience), 401)?;
+    let claims = decode::<AccessClaims>(token, &key, &validation)
+        .map_err(|_| laravel::abort(401))?
+        .claims;
 
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    laravel::abort_unless(data.claims.exp + config.clock_leeway >= now, 401)?;
+    let leeway = i64::try_from(config.clock_leeway).unwrap_or(i64::MAX);
+    laravel::abort_unless(
+        claims.exp.saturating_add(leeway) >= laravel::now().timestamp().as_second(),
+        401,
+    )?;
 
-    Ok(data.claims)
+    Ok(claims)
 }
 
-async fn fetch_jwks(config: &CloudflareAccess) -> laravel::Result<Jwks> {
-    let ttl = Duration::from_secs(config.jwks_cache_ttl.max(60));
+async fn signing_key(config: &CloudflareAccess, kid: &str) -> laravel::Result<Jwk> {
+    let url = config.certs_url();
+    let cache_key = format!("cloudflare:jwks:{url}");
 
-    if let Ok(guard) = JWKS_CACHE.lock()
-        && let Some(cache) = guard.as_ref()
-        && cache.fetched_at.elapsed() < ttl
-    {
-        return serde_json::from_str(&cache.body).map_err(|_| laravel::abort(401));
+    if let Some(cached) = cache::get::<Jwks>(&cache_key).await? {
+        if let Some(key) = cached.key(kid) {
+            return Ok(key.clone());
+        }
+
+        // Cloudflare rotates keys, but forged key IDs mustn't trigger a fetch per request...
+        laravel::abort_unless(
+            cache::add(&format!("{cache_key}:refresh"), true, REFRESH_COOLDOWN).await?,
+            401,
+        )?;
     }
 
-    let response = laravel::http::client::get(config.certs_url())
-        .send()
+    let jwks: Jwks = client::get(&url)
+        .timeout(FETCH_TIMEOUT)
+        .ensure_successful()
         .await
-        .map_err(|_| laravel::abort(401))?;
-    let body = response.text().into_owned();
-    let parsed: Jwks = serde_json::from_str(&body).map_err(|_| laravel::abort(401))?;
+        .and_then(|response| response.json())
+        .map_err(|error| {
+            laravel::report(error);
+            laravel::abort(401)
+        })?;
 
-    if let Ok(mut guard) = JWKS_CACHE.lock() {
-        *guard = Some(CachedJwks {
-            fetched_at: Instant::now(),
-            body,
-        });
-    }
+    cache::put(&cache_key, &jwks, Duration::from_secs(config.jwks_cache_ttl.max(60))).await?;
 
-    Ok(parsed)
+    jwks.key(kid).cloned().ok_or_else(|| laravel::abort(401))
 }
