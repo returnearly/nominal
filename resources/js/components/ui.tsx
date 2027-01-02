@@ -266,6 +266,14 @@ export function RowActions({ children }: { children: ReactNode }) {
 }
 
 export function Pagination({ page }: { page: Paginated<unknown> }) {
+    // Deleting every row on the last page leaves it empty.
+    const emptied = page.data.length === 0 ? page.prev_page_url : null;
+    useEffect(() => {
+        if (emptied) {
+            router.visit(emptied, { replace: true, preserveState: true });
+        }
+    }, [emptied]);
+
     if (!page.prev_page_url && !page.next_page_url) {
         return null;
     }

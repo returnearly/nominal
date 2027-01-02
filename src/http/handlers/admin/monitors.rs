@@ -376,11 +376,12 @@ pub async fn show(monitor: Monitor, Query(filters): Query<HistoryFilters>) -> la
         direct_maintenance,
     };
 
-    let [primary, tiebreak] = history::order(&filters);
+    let [primary, newest, tiebreak] = history::order(&filters);
     let history = CheckResult::query()
         .with((CheckResult::monitor, CheckResult::probe))
         .filter(CheckResult::monitor_id.eq(monitor.id))
         .order_by(primary)
+        .order_by(newest)
         .order_by(tiebreak)
         .simple_paginate(history::PER_PAGE)
         .await?

@@ -61,7 +61,7 @@ pub struct HistoryFilters {
 }
 
 /// Orders check results newest first unless the list asks otherwise.
-pub fn order(filters: &HistoryFilters) -> [Order; 2] {
+pub fn order(filters: &HistoryFilters) -> [Order; 3] {
     let sort = Sort::new(
         filters.sort.as_deref(),
         filters.dir.as_deref(),
@@ -81,11 +81,21 @@ pub fn order(filters: &HistoryFilters) -> [Order; 2] {
         _ => both!(CheckResult::checked_at),
     };
 
-    [sort.order(order), sort.order(both!(CheckResult::id))]
+    let tiebreak = if sort.column == "checked_at" {
+        sort
+    } else {
+        Sort::new(None, None, &[], ("checked_at", true))
+    };
+
+    [
+        sort.order(order),
+        tiebreak.order(both!(CheckResult::checked_at)),
+        tiebreak.order(both!(CheckResult::id)),
+    ]
 }
 
 pub async fn index(Query(filters): Query<HistoryFilters>) -> laravel::Result<Page> {
-    let [primary, tiebreak] = order(&filters);
+    let [primary, newest, tiebreak] = order(&filters);
     let results = CheckResult::query()
         .with((CheckResult::monitor, CheckResult::probe))
         .filter(search(filters.q.as_deref()).map(|q| {
@@ -98,6 +108,7 @@ pub async fn index(Query(filters): Query<HistoryFilters>) -> laravel::Result<Pag
         .filter(CheckResult::success.eq_if_some(filters.success.as_deref().map(|success| success == "1")))
         .filter(CheckResult::monitor_id.eq_if_some(filters.monitor_id))
         .order_by(primary)
+        .order_by(newest)
         .order_by(tiebreak)
         .simple_paginate(PER_PAGE)
         .await?
