@@ -139,6 +139,13 @@ loaders! {
         .into_iter()
         .map(|monitor| (monitor.id, monitor.notification_channels.iter().map(|joined| joined.model.clone()).collect()))
         .collect());
+    alert_policies: Vec<(NotificationChannel, MonitorNotificationChannel)> => |ids| Ok(Monitor::query()
+        .filter(Monitor::id.is_in(ids))
+        .with(Monitor::notification_channels)
+        .get().await?
+        .into_iter()
+        .map(|monitor| (monitor.id, monitor.notification_channels.iter().map(|joined| (joined.model.clone(), joined.join.clone())).collect()))
+        .collect());
     checks: Vec<CheckResult> => |ids| Ok(group(CheckResult::query()
         .filter(CheckResult::monitor_id.is_in(ids))
         .order_by(CheckResult::checked_at.asc())

@@ -16,10 +16,10 @@ impl CheckTls {
     }
 
     pub async fn handle(&self, monitor: &Monitor, expressions: &[String]) -> ProbeResult {
-        let outcome = match SocketAddress::parse(&monitor.target, Some(443)) {
+        let outcome = match SocketAddress::parse(&monitor.target, Some(monitor.starttls.default_port())) {
             Ok(address) => {
                 self.transport
-                    .connect(
+                    .connect_with_starttls(
                         &address.host,
                         address.port,
                         super::timeout(monitor),
@@ -27,6 +27,7 @@ impl CheckTls {
                         monitor.verify_tls,
                         monitor.request_body.as_deref(),
                         monitor.outbound_proxy_url(),
+                        monitor.starttls.for_port(address.port),
                     )
                     .await
             }

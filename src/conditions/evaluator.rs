@@ -89,6 +89,27 @@ impl ConditionEvaluator {
         !outcomes.is_empty() && outcomes.iter().all(|outcome| outcome.passed)
     }
 
+    /// Checks that an expression can be evaluated, whatever the response holds.
+    pub fn validate(expression: &str) -> Result<(), ConditionError> {
+        let expression = php::trim(expression);
+
+        if expression.is_empty() {
+            return Err(ConditionError::Invalid("Condition expression cannot be empty.".into()));
+        }
+
+        let (left, operator, right) = split(expression)?;
+        let context = CheckContext {
+            body: Value::Object(serde_json::Map::new()),
+            ..CheckContext::default()
+        };
+        let side = |side: &str| match evaluate_side(side, &context) {
+            Err(ConditionError::UnresolvedPath(_)) => Ok(Operand::Value(Value::Null)),
+            other => other,
+        };
+
+        compare(&side(left)?, operator, &side(right)?).map(drop)
+    }
+
     pub fn evaluate(expression: &str, context: &CheckContext) -> Result<ConditionOutcome, ConditionError> {
         let expression = php::trim(expression);
 
@@ -239,7 +260,7 @@ fn resolve_body(path: &str, context: &CheckContext) -> Result<Value, ConditionEr
             .map_or_else(|| context.body.clone(), Value::String));
     }
 
-    if !path.starts_with('.') {
+    if !path.starts_with(['.', '[']) {
         return Err(ConditionError::Invalid(format!("Invalid body path [{path}].")));
     }
 

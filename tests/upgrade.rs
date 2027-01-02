@@ -43,6 +43,16 @@ async fn databases_from_the_php_app_upgrade_in_place() -> laravel::Result<()> {
 
     app.scope(async || {
         db::default_connection()?.query(fixture).unprepared().await?;
+        db::default_connection()?
+            .query(
+                "INSERT INTO monitor_notification_channel (monitor_id, notification_channel_id)
+                 SELECT monitors.id, notification_channels.id FROM monitors, notification_channels
+                 WHERE monitors.name = 'Legacy Heartbeat' AND notification_channels.name = 'Legacy Hook';
+                 UPDATE monitors SET heartbeat_slug = 'gone', heartbeat_slug_enabled = TRUE
+                 WHERE name = 'Legacy Deleted';",
+            )
+            .unprepared()
+            .await?;
         Ok::<_, laravel::Error>(())
     })
     .await?;
@@ -91,8 +101,16 @@ async fn databases_from_the_php_app_upgrade_in_place() -> laravel::Result<()> {
         assert_eq!(graphql.method, Some(HttpMethod::Post));
         assert!(graphql.headers().is_empty());
 
-        assert!(Monitor::find_heartbeat("legacy-backup").await?.is_some());
-        assert!(named("Legacy Deleted").await?.is_trashed());
+        let heartbeat = Monitor::find_heartbeat("legacy-backup").await?.unwrap();
+        let link = heartbeat.notification_channels().joined().get().await?.remove(0).join;
+        assert_eq!((link.failure_threshold, link.success_threshold), (1, 1));
+        assert_eq!(heartbeat.heartbeat_grace_seconds, 0);
+        assert_eq!(http.starttls, app::enums::StartTls::Auto);
+        assert_eq!(http.request_body_encoding, app::enums::BodyEncoding::Text);
+
+        let deleted = named("Legacy Deleted").await?;
+        assert!(deleted.is_trashed());
+        assert_eq!(deleted.heartbeat_slug, None);
         assert_eq!(Monitor::query().count().await?, 6);
 
         let tcp = named("Legacy TCP").await?;
@@ -112,7 +130,7 @@ async fn databases_from_the_php_app_upgrade_in_place() -> laravel::Result<()> {
             hook.setting("url").as_deref(),
             Some("https://example.com/hooks/nominal")
         );
-        assert_eq!(hook.monitors().get().await?.len(), 1);
+        assert_eq!(hook.monitors().get().await?.len(), 2);
         assert_eq!(PushSubscription::query().get().await?.len(), 1);
 
         let page = StatusPage::query().first_or_fail().await?;

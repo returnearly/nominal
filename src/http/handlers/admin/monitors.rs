@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::db::Condition;
 use laravel::inertia::{self, Page, props};
@@ -14,15 +14,16 @@ use super::history::{self, CheckRow};
 use super::list::{Sort, both};
 use super::{Choice, FormErrors, all_tags, api_managed, choices, ensure_writable, live, toast, toast_error};
 use crate::actions::{
-    MAX_TIMEOUT_SECONDS, MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint, clear_monitor_statistics,
-    compute_monitor_uptime, default_condition_expressions, dispatch_monitor_check, end_monitor_maintenance,
-    load_latency_trend, load_recent_check_results, pause_monitor, resume_monitor, save_monitor,
-    start_monitor_maintenance, sync_monitor_channels,
+    AlertPolicyInput, MAX_TIMEOUT_SECONDS, MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint,
+    clear_monitor_statistics, compute_monitor_uptime, default_alert_thresholds, default_condition_expressions,
+    dispatch_monitor_check, end_monitor_maintenance, load_latency_trend, load_recent_check_results, pause_monitor,
+    probe_names, resume_monitor, save_monitor, start_monitor_maintenance, sync_monitor_channels, update_alert_policy,
 };
 use crate::checking::ProxyUrl;
-use crate::conditions::split_expression;
+use crate::conditions::ConditionEvaluator;
 use crate::enums::{
-    ConditionPlaceholder, DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType,
+    BodyEncoding, ConditionPlaceholder, DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus,
+    MonitorType, StartTls,
 };
 use crate::models::{CheckResult, MaintenanceWindow, Monitor, MonitorCondition, NotificationChannel, Probe};
 
@@ -46,12 +47,18 @@ struct MonitorCard {
     last_checked_at: Option<Timestamp>,
     consecutive_failures: i32,
     consecutive_successes: i32,
-    recent: Vec<TrendPoint>,
+    recent: Vec<RecentCheck>,
     uptime: MonitorUptime,
 }
 
 impl MonitorCard {
-    fn new(monitor: &Monitor, status: MonitorStatus, recent: &[CheckResult], uptime: MonitorUptime) -> Self {
+    fn new(
+        monitor: &Monitor,
+        status: MonitorStatus,
+        recent: &[CheckResult],
+        probes: &HashMap<Uuid, String>,
+        uptime: MonitorUptime,
+    ) -> Self {
         Self {
             id: monitor.id,
             name: monitor.name.clone(),
@@ -67,9 +74,41 @@ impl MonitorCard {
             last_checked_at: monitor.last_checked_at,
             consecutive_failures: monitor.consecutive_failures,
             consecutive_successes: monitor.consecutive_successes,
-            recent: recent.iter().map(point).collect(),
+            recent: recent
+                .iter()
+                .map(|check| RecentCheck {
+                    point: point(check),
+                    message: check
+                        .message
+                        .as_deref()
+                        .filter(|message| !message.trim().is_empty())
+                        .map(shorten),
+                    probe: check.probe_id.and_then(|id| probes.get(&id)).cloned(),
+                })
+                .collect(),
             uptime,
         }
+    }
+}
+
+/// One bar of a monitor's recent checks.
+#[derive(Serialize)]
+struct RecentCheck {
+    #[serde(flatten)]
+    point: TrendPoint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probe: Option<String>,
+}
+
+/// The list carries up to 40 checks per monitor, so long messages are cut short.
+fn shorten(message: &str) -> String {
+    const LIMIT: usize = 300;
+
+    match message.char_indices().nth(LIMIT) {
+        Some((end, _)) => format!("{}…", &message[..end]),
+        None => message.to_string(),
     }
 }
 
@@ -217,12 +256,14 @@ pub async fn index(Query(filters): Query<MonitorFilters>) -> laravel::Result<Pag
     let ids: Vec<Uuid> = monitors.items().iter().map(|monitor| monitor.id).collect();
     let uptimes = compute_monitor_uptime(&ids).await?;
     let recent = load_recent_check_results(&ids, RECENT_CHECKS).await?;
+    let probes = probe_names(recent.values().flatten()).await?;
 
     let monitors = monitors.map(|monitor| {
         MonitorCard::new(
             &monitor,
             maintenance.status(&monitor),
             recent.get(&monitor.id).map_or(&[], Vec::as_slice),
+            &probes,
             uptimes.get(&monitor.id).copied().unwrap_or_default(),
         )
     });
@@ -248,6 +289,8 @@ struct MonitorDetail {
     retention_days: i32,
     follow_redirects: bool,
     verify_tls: bool,
+    starttls: Option<&'static str>,
+    heartbeat_grace_seconds: i32,
     dns_query: Option<String>,
     next_check_at: Option<Timestamp>,
     last_status_changed_at: Option<Timestamp>,
@@ -337,7 +380,9 @@ pub async fn show(monitor: Monitor, Query(filters): Query<HistoryFilters>) -> la
     }
 
     let detail = MonitorDetail {
-        card: MonitorCard::new(&monitor, status, &recent, uptime),
+        card: MonitorCard::new(&monitor, status, &recent, &probe_names(recent.iter()).await?, uptime),
+        heartbeat_grace_seconds: monitor.heartbeat_grace_seconds,
+        starttls: (monitor.monitor_type == MonitorType::Tls).then(|| monitor.starttls.label()),
         method: monitor.method,
         timeout_seconds: monitor.timeout_seconds,
         retention_days: monitor.retention_days,
@@ -419,6 +464,9 @@ struct MonitorForm {
     enabled: bool,
     follow_redirects: bool,
     verify_tls: bool,
+    starttls: StartTls,
+    request_body_encoding: BodyEncoding,
+    heartbeat_grace_seconds: i32,
     proxy_url: Option<String>,
     request_headers: Vec<Header>,
     request_body: Option<String>,
@@ -429,6 +477,16 @@ struct MonitorForm {
     conditions: Vec<String>,
     probe_ids: Vec<Uuid>,
     channel_ids: Vec<Uuid>,
+    alert_policies: Vec<AlertPolicy>,
+}
+
+#[derive(Serialize)]
+struct AlertPolicy {
+    channel_id: Uuid,
+    failure_threshold: i32,
+    success_threshold: i32,
+    send_on_resolved: bool,
+    reminder_interval_seconds: Option<i32>,
 }
 
 #[derive(Serialize)]
@@ -449,6 +507,8 @@ struct TypeInfo {
     proxy: bool,
     database: bool,
     outbound: bool,
+    failure_threshold: i32,
+    success_threshold: i32,
     conditions: Vec<String>,
     placeholders: &'static [ConditionPlaceholder],
 }
@@ -513,7 +573,12 @@ async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<
                 monitor.target.clone()
             };
 
+            let links = monitor.notification_channels().joined().get().await?;
+
             MonitorForm {
+                starttls: monitor.starttls,
+                request_body_encoding: monitor.request_body_encoding,
+                heartbeat_grace_seconds: monitor.heartbeat_grace_seconds,
                 id: (!creating).then_some(monitor.id),
                 name: if creating {
                     copy_name(&monitor.name)
@@ -545,11 +610,17 @@ async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<
                 heartbeat_slug_enabled: monitor.heartbeat_slug_enabled && !creating,
                 conditions,
                 probe_ids,
-                channel_ids: monitor
-                    .notification_channels()
-                    .query()
-                    .pluck(NotificationChannel::id)
-                    .await?,
+                channel_ids: links.iter().map(|link| link.model.id).collect(),
+                alert_policies: links
+                    .into_iter()
+                    .map(|link| AlertPolicy {
+                        channel_id: link.model.id,
+                        failure_threshold: link.join.failure_threshold,
+                        success_threshold: link.join.success_threshold,
+                        send_on_resolved: link.join.send_on_resolved,
+                        reminder_interval_seconds: link.join.reminder_interval_seconds,
+                    })
+                    .collect(),
             }
         }
         None => MonitorForm {
@@ -577,6 +648,10 @@ async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<
             conditions: default_condition_expressions(MonitorType::Http),
             probe_ids: defaults.clone(),
             channel_ids: Vec::new(),
+            alert_policies: Vec::new(),
+            starttls: StartTls::Auto,
+            request_body_encoding: BodyEncoding::Text,
+            heartbeat_grace_seconds: 0,
         },
     };
 
@@ -593,6 +668,8 @@ async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<
             proxy: kind.uses_proxy(),
             database: kind.uses_database_url(),
             outbound: kind.uses_outbound_probe(),
+            failure_threshold: default_alert_thresholds(kind).0,
+            success_threshold: default_alert_thresholds(kind).1,
             conditions: default_condition_expressions(kind),
             placeholders: ConditionPlaceholder::for_type(kind),
         })
@@ -645,6 +722,8 @@ async fn form_page(monitor: Option<Monitor>, creating: bool) -> laravel::Result<
             channels,
             tags => all_tags().await?,
             methods => choices(HttpMethod::ALL, HttpMethod::as_str, HttpMethod::as_str),
+            startTlsOptions => choices(StartTls::ALL, StartTls::as_str, StartTls::label),
+            bodyEncodings => choices(BodyEncoding::ALL, BodyEncoding::as_str, BodyEncoding::label),
             dnsTypes => choices(DnsQueryType::ALL, DnsQueryType::as_str, DnsQueryType::as_str),
             ipFamilies => vec![
                 Choice::new("any", "Any"),
@@ -667,6 +746,20 @@ pub struct HeaderInput {
     #[validate(required, max_length(255), label = "header name")]
     name: String,
     value: Option<String>,
+}
+
+#[laravel::input]
+pub struct PolicyInput {
+    #[validate(required)]
+    channel_id: Uuid,
+    #[validate(required, min_value(1), max_value(1000), label = "failure threshold")]
+    failure_threshold: i32,
+    #[validate(required, min_value(1), max_value(1000), label = "success threshold")]
+    success_threshold: i32,
+    #[serde(default)]
+    send_on_resolved: bool,
+    #[validate(min_value(0), max_value(31_536_000), label = "reminder interval")]
+    reminder_interval_seconds: Option<i32>,
 }
 
 #[laravel::input]
@@ -695,6 +788,10 @@ pub struct StoreMonitor {
     enabled: Option<bool>,
     follow_redirects: Option<bool>,
     verify_tls: Option<bool>,
+    starttls: Option<StartTls>,
+    request_body_encoding: Option<BodyEncoding>,
+    #[validate(min_value(0), max_value(31_536_000), label = "grace period")]
+    heartbeat_grace_seconds: Option<i32>,
     #[validate(max_length(2048))]
     proxy_url: Option<String>,
     #[validate(max_items(100))]
@@ -717,10 +814,13 @@ pub struct StoreMonitor {
     #[validate(each(exists(NotificationChannel::id)))]
     #[serde(default)]
     channel_ids: Vec<Uuid>,
+    #[validate(distinct(channel_id))]
+    #[serde(default)]
+    alert_policies: Vec<PolicyInput>,
 }
 
 impl StoreMonitor {
-    fn validate(&self) -> laravel::Result<()> {
+    fn validate(&self, stored: &[String]) -> laravel::Result<()> {
         let kind = self.monitor_type;
         let mut errors = InvalidInput::new();
 
@@ -737,7 +837,10 @@ impl StoreMonitor {
         }
         if kind.uses_outbound_probe() {
             for (index, condition) in self.conditions.iter().enumerate() {
-                if let Err(error) = split_expression(condition) {
+                if stored.iter().any(|known| known.trim() == condition.trim()) {
+                    continue;
+                }
+                if let Err(error) = ConditionEvaluator::validate(condition.trim()) {
                     errors.add(format!("conditions.{index}"), error.to_string());
                 }
             }
@@ -747,7 +850,11 @@ impl StoreMonitor {
     }
 
     async fn save(self, monitor: Option<Monitor>) -> laravel::Result<Monitor> {
-        self.validate()?;
+        let stored = match &monitor {
+            Some(monitor) => conditions(monitor).await?,
+            None => Vec::new(),
+        };
+        self.validate(&stored)?;
 
         // A longer timeout set through the API may stay, so the monitor remains editable.
         let longest = monitor.as_ref().map_or(MAX_TIMEOUT_SECONDS, |monitor| {
@@ -790,16 +897,35 @@ impl StoreMonitor {
             heartbeat_slug_enabled: Some(self.heartbeat_slug_enabled),
             follow_redirects: self.follow_redirects,
             verify_tls: self.verify_tls,
+            starttls: self.starttls,
+            request_body_encoding: self.request_body_encoding,
+            heartbeat_grace_seconds: self.heartbeat_grace_seconds,
             proxy_url: Some(self.proxy_url.unwrap_or_default()),
             retention_days: self.retention_days,
             conditions: Some(Some(self.conditions).filter(|conditions| !conditions.is_empty())),
             probe_ids: Some(Some(self.probe_ids).filter(|ids| !ids.is_empty())),
         };
         let channel_ids = self.channel_ids;
+        let policies = self.alert_policies;
 
         laravel::db::transaction(async |_| {
             let monitor = Box::pin(save_monitor(input, monitor)).await.for_form()?;
             sync_monitor_channels(&monitor, &channel_ids).await?;
+
+            for policy in policies {
+                if !channel_ids.contains(&policy.channel_id) {
+                    continue;
+                }
+                let input = AlertPolicyInput {
+                    failure_threshold: Some(policy.failure_threshold),
+                    success_threshold: Some(policy.success_threshold),
+                    send_on_resolved: Some(policy.send_on_resolved),
+                    reminder_interval_seconds: Some(policy.reminder_interval_seconds),
+                };
+                update_alert_policy(&monitor, policy.channel_id, input)
+                    .await
+                    .for_form()?;
+            }
 
             Ok(monitor)
         })

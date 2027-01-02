@@ -32,6 +32,9 @@ pub struct StatusPageInput {
     pub theme: Option<StatusPageTheme>,
     pub published: Option<bool>,
     pub show_targets: Option<bool>,
+    pub show_check_details: Option<bool>,
+    pub show_tags: Option<bool>,
+    pub show_maintenance_details: Option<bool>,
     /// `Some(None)` or an empty password removes the password.
     pub password: Option<Option<String>>,
     pub refresh_seconds: Option<i32>,
@@ -72,6 +75,15 @@ pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) 
         .show_targets
         .or(existing.map(|page| page.show_targets))
         .unwrap_or(false);
+    let show_check_details = input
+        .show_check_details
+        .or(existing.map(|page| page.show_check_details))
+        .unwrap_or(false);
+    let show_tags = input.show_tags.or(existing.map(|page| page.show_tags)).unwrap_or(false);
+    let show_maintenance_details = input
+        .show_maintenance_details
+        .or(existing.map(|page| page.show_maintenance_details))
+        .unwrap_or(false);
     let refresh_seconds = input
         .refresh_seconds
         .or(existing.map(|page| page.refresh_seconds))
@@ -95,6 +107,9 @@ pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) 
                 theme,
                 published,
                 show_targets,
+                show_check_details,
+                show_tags,
+                show_maintenance_details,
                 refresh_seconds,
             })
             .await?;
@@ -115,6 +130,9 @@ pub async fn save_status_page(input: StatusPageInput, page: Option<StatusPage>) 
                 theme,
                 published,
                 show_targets,
+                show_check_details,
+                show_tags,
+                show_maintenance_details,
                 refresh_seconds,
             })
             .await?

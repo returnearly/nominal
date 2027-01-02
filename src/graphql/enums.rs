@@ -52,6 +52,25 @@ pub enum IpFamily {
 }
 
 #[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
+#[graphql(name = "StartTls", remote = "enums::StartTls", rename_items = "PascalCase")]
+pub enum StartTls {
+    Auto,
+    None,
+    Postgres,
+    Smtp,
+    Imap,
+    Pop3,
+}
+
+#[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
+#[graphql(name = "BodyEncoding", remote = "enums::BodyEncoding", rename_items = "PascalCase")]
+pub enum BodyEncoding {
+    Text,
+    Hex,
+    Base64,
+}
+
+#[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
 #[graphql(name = "HttpMethod", remote = "enums::HttpMethod", rename_items = "UPPERCASE")]
 pub enum HttpMethod {
     Get,

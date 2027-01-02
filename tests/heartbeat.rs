@@ -1,3 +1,4 @@
+use app::actions::{MonitorInput, save_monitor};
 use app::enums::{MonitorStatus, MonitorType};
 use app::models::{CheckResult, Monitor};
 use laravel::model::{create, update};
@@ -91,6 +92,42 @@ async fn heartbeats_by_slug_and_unknown_keys(app: Application) -> laravel::Resul
 
     update!(monitor { enabled: false }).await?;
     app.get("/api/heartbeat/slug-token").await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn grace_periods_extend_the_deadline_and_deleted_slugs_are_reusable(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let input = MonitorInput {
+        name: Some("Backup".into()),
+        monitor_type: Some(MonitorType::Heartbeat),
+        interval_seconds: Some(3600),
+        heartbeat_grace_seconds: Some(600),
+        heartbeat_slug: Some(Some("backup".into())),
+        heartbeat_slug_enabled: Some(true),
+        ..MonitorInput::default()
+    };
+    let after = |seconds| Some(laravel::now().timestamp() + laravel::time::SignedDuration::from_secs(seconds));
+
+    let monitor = Box::pin(save_monitor(input.clone(), None)).await?;
+    assert_eq!(monitor.next_check_at, after(4200));
+
+    app.post("/api/heartbeat/backup").await.assert_ok();
+    let monitor = Monitor::find_or_fail(monitor.id).await?;
+    assert_eq!(monitor.next_check_at, after(4200));
+
+    let change = MonitorInput {
+        heartbeat_grace_seconds: Some(60),
+        ..MonitorInput::default()
+    };
+    let mut monitor = Box::pin(save_monitor(change, Some(monitor))).await?;
+    assert_eq!(monitor.next_check_at, after(3660));
+
+    assert!(Box::pin(save_monitor(input.clone(), None)).await.is_err());
+    monitor.soft_delete().await?;
+    let replacement = Box::pin(save_monitor(input, None)).await?;
+    assert_eq!(replacement.heartbeat_slug.as_deref(), Some("backup"));
 
     Ok(())
 }

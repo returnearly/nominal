@@ -13,7 +13,7 @@ impl CheckHeartbeat {
     }
 
     pub fn handle_at(&self, monitor: &Monitor, now: Timestamp) -> ProbeResult {
-        let window_start = now.as_microsecond() - i64::from(monitor.interval_seconds) * 1_000_000;
+        let window_start = now.as_microsecond() - monitor.heartbeat_window_seconds() * 1_000_000;
         let started = monitor.heartbeat_started_at;
         let running = started.is_some_and(|started| started.as_microsecond() > window_start);
         let hung = started.is_some_and(|started| started.as_microsecond() <= window_start);

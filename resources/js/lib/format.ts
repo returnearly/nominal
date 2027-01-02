@@ -2,7 +2,25 @@ export function uptime(value: number | null): string {
     if (value == null) {
         return '—';
     }
-    return `${value >= 100 ? '100' : value.toFixed(2)}%`;
+    return `${value.toFixed(3)}%`;
+}
+
+/** How long a monitor with this uptime was offline over a window of `hours`. */
+export function offline(value: number, hours: number): string {
+    const total = Math.max(0, Math.round(((100 - value) / 100) * hours * 3600));
+    if (total < 60) {
+        return `${total}s`;
+    }
+    const days = Math.floor(total / 86400);
+    const wholeHours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    return (
+        (days ? `${days}d` : '') +
+        (wholeHours ? `${wholeHours}h` : '') +
+        (minutes ? `${minutes}m` : '') +
+        (seconds && !days && !wholeHours ? `${seconds}s` : '')
+    );
 }
 
 export function latency(ms: number | null | undefined): string {

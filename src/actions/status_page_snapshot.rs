@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::badges::format_milliseconds;
+use crate::checking::redact_credentials;
 use crate::enums::{MonitorStatus, StatusPageHealth, StatusPageTheme};
 use crate::models::{
     CheckResult, Incident, IncidentUpdate, MaintenanceWindow, Monitor, Probe, StatusPage, StatusPageMonitor,
@@ -264,7 +265,11 @@ impl StatusPageSnapshot {
             RECENT_CHECKS,
         )
         .await?;
-        let probes = probe_names(recent.values().flatten()).await?;
+        let probes = if page.show_check_details {
+            probe_names(recent.values().flatten()).await?
+        } else {
+            HashMap::new()
+        };
 
         let mut statuses = Vec::new();
         let mut groups: Vec<MonitorGroup> = Vec::new();
@@ -286,18 +291,26 @@ impl StatusPageSnapshot {
             let checks = recent.remove(&monitor.id).unwrap_or_default();
             let card = MonitorCard {
                 name: name.clone(),
-                target: page.show_targets.then(|| monitor.display_target()),
-                tags: monitor.tag_list().to_vec(),
+                target: page.show_targets.then(|| monitor.public_target()),
+                tags: if page.show_tags {
+                    monitor.tag_list().to_vec()
+                } else {
+                    Vec::new()
+                },
                 maintenance: active_window
+                    .filter(|_| page.show_maintenance_details)
                     .map(|covering| filled(&covering.window.message).unwrap_or_else(|| covering.window.title.clone())),
                 badge: Badge::monitor(status, monitor.enabled),
                 padding: RECENT_CHECKS.saturating_sub(checks.len()),
                 oldest_at: checks.first().map(|check| iso(check.checked_at)),
                 newest_at: checks.last().map(|check| iso(check.checked_at)),
-                beats: checks.iter().map(|check| beat(check, &probes)).collect(),
+                beats: checks
+                    .iter()
+                    .map(|check| beat(check, &probes, page.show_check_details))
+                    .collect(),
             };
 
-            let group = monitor.tag_list().first().cloned().unwrap_or_else(|| "Services".into());
+            let group = card.tags.first().cloned().unwrap_or_else(|| "Services".into());
 
             match groups.iter_mut().find(|existing| existing.name == group) {
                 Some(existing) => existing.monitors.push(card),
@@ -334,8 +347,12 @@ impl StatusPageSnapshot {
         }
 
         let window_view = |covering: &CoveringWindow| WindowView {
-            title: covering.window.title.clone(),
-            message: filled(&covering.window.message),
+            title: if page.show_maintenance_details {
+                covering.window.title.clone()
+            } else {
+                "Maintenance window".into()
+            },
+            message: filled(&covering.window.message).filter(|_| page.show_maintenance_details),
             starts: LocalTime::new(covering.window.starts_at),
             ends: covering.window.ends_at.map(LocalTime::new),
         };
@@ -391,13 +408,20 @@ impl IncidentView {
             .order_by(IncidentUpdate::posted_at.desc())
             .get()
             .await?;
+        let public_names: HashMap<Uuid, String> = StatusPageMonitor::query()
+            .filter(StatusPageMonitor::status_page_id.eq(incident.status_page_id))
+            .get()
+            .await?
+            .into_iter()
+            .filter_map(|listing| Some((listing.monitor_id, filled(&listing.public_name)?)))
+            .collect();
         let affected = incident
             .monitors()
             .query()
             .get()
             .await?
             .into_iter()
-            .map(|monitor| monitor.name)
+            .map(|monitor| public_names.get(&monitor.id).cloned().unwrap_or(monitor.name))
             .collect();
 
         Ok(Self {
@@ -503,7 +527,7 @@ pub async fn load_recent_check_results(
     Ok(recent)
 }
 
-async fn probe_names(checks: impl Iterator<Item = &CheckResult>) -> laravel::Result<HashMap<Uuid, String>> {
+pub async fn probe_names(checks: impl Iterator<Item = &CheckResult>) -> laravel::Result<HashMap<Uuid, String>> {
     let ids: Vec<Uuid> = checks
         .filter_map(|check| check.probe_id)
         .collect::<HashSet<_>>()
@@ -523,28 +547,36 @@ async fn probe_names(checks: impl Iterator<Item = &CheckResult>) -> laravel::Res
         .collect())
 }
 
-fn beat(check: &CheckResult, probes: &HashMap<Uuid, String>) -> BeatView {
-    BeatView {
+fn beat(check: &CheckResult, probes: &HashMap<Uuid, String>, detailed: bool) -> BeatView {
+    let mut view = BeatView {
         up: check.success,
         checked: LocalTime::new(check.checked_at),
         latency: check
             .latency_ms
             .map_or_else(|| "n/a".into(), |latency| format_milliseconds(i64::from(latency))),
-        message: filled(&check.message),
-        probe: check
+        message: None,
+        probe: None,
+        conditions: Vec::new(),
+    };
+
+    if detailed {
+        view.message = filled(&check.message).map(|message| redact_credentials(&message));
+        view.probe = check
             .probe_id
             .and_then(|id| probes.get(&id))
             .filter(|name| !name.trim().is_empty())
-            .cloned(),
-        conditions: check
+            .cloned();
+        view.conditions = check
             .condition_result_list()
             .iter()
             .map(|condition| ConditionView {
                 passed: condition.passed,
                 expression: condition.expression.clone(),
             })
-            .collect(),
+            .collect();
     }
+
+    view
 }
 
 fn iso(at: Timestamp) -> String {

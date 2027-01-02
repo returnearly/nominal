@@ -61,6 +61,8 @@ export type Point = {
     checked_at: string;
 };
 
+export type RecentCheck = Point & { message?: string; probe?: string };
+
 export type Uptime = {
     one_hour: number | null;
     twenty_four_hours: number | null;
@@ -84,7 +86,7 @@ export type MonitorCard = {
     last_checked_at: string | null;
     consecutive_failures: number;
     consecutive_successes: number;
-    recent: Point[];
+    recent: RecentCheck[];
     uptime: Uptime;
 };
 

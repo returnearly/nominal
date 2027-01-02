@@ -1,7 +1,7 @@
-use app::actions::record_check_result;
+use app::actions::{create_api_token, record_check_result};
 use app::checking::ProbeResult;
 use app::enums::MonitorType;
-use app::models::{Monitor, Probe};
+use app::models::{Monitor, Probe, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -23,9 +23,42 @@ fn result(success: bool, latency_ms: i64) -> ProbeResult {
     }
 }
 
+fn metrics_token_app() -> Application {
+    app::testing::configure()
+        .with_env("NOMINAL_METRICS_TOKEN", "scrape-me")
+        .create()
+}
+
+fn public_metrics_app() -> Application {
+    app::testing::configure()
+        .with_env("NOMINAL_METRICS_PUBLIC", "true")
+        .create()
+}
+
+#[laravel::test(app = metrics_token_app)]
+async fn metrics_accept_the_configured_token(app: Application) {
+    app.get("/metrics").await.assert_status(401);
+    app.get("/metrics").token("wrong").await.assert_status(401);
+    app.get("/metrics").token("scrape-me").await.assert_ok();
+}
+
+#[laravel::test(app = public_metrics_app)]
+async fn metrics_can_be_made_public(app: Application) {
+    app.get("/metrics").await.assert_ok();
+}
+
 #[laravel::test]
 async fn metrics_render_recorded_checks_as_prometheus_text(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let token = create_api_token(&user, "prometheus").await?;
+
     app.get("/metrics")
+        .await
+        .assert_status(401)
+        .assert_header("www-authenticate", "Bearer");
+    app.get("/metrics").token("1|nope").await.assert_status(401);
+    app.get("/metrics")
+        .token(&token)
         .await
         .assert_ok()
         .assert_header("content-type", "text/plain; version=0.0.4; charset=utf-8");
@@ -43,7 +76,7 @@ async fn metrics_render_recorded_checks_as_prometheus_text(app: Application) -> 
     record_check_result(&mut monitor, None, &result(true, 80)).await?;
     record_check_result(&mut monitor, Some(probe.id), &result(false, 900)).await?;
 
-    let body = app.get("/metrics").await.assert_ok().text();
+    let body = app.get("/metrics").token(&token).await.assert_ok().text();
     let labels = r#"monitor="Say \"API\"",region="web",type="http""#;
 
     for line in [

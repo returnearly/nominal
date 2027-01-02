@@ -34,7 +34,7 @@ impl DatabaseUrl {
             return Err(ProbeError::new(Self::example(monitor_type)));
         }
 
-        let invalid = || ProbeError::new(format!("Invalid target [{target}]."));
+        let invalid = || ProbeError::new(format!("Invalid target [{}].", super::redact_unparsed(target)));
         let parts = parse_url(target).ok_or_else(invalid)?;
         let host = parts.host.clone().ok_or_else(invalid)?;
         let scheme = parts.scheme.clone().unwrap_or_default().to_lowercase();

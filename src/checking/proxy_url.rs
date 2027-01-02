@@ -33,7 +33,7 @@ impl ProxyUrl {
             return Err(ProbeError::new("Proxy URL cannot be empty."));
         }
 
-        let invalid = || ProbeError::new(format!("Invalid proxy URL [{url}]."));
+        let invalid = || ProbeError::new(format!("Invalid proxy URL [{}].", super::redact_unparsed(url)));
         let parts = parse_url(url).ok_or_else(invalid)?;
         let host = parts.host.ok_or_else(invalid)?;
         let scheme = parts.scheme.unwrap_or_default().to_lowercase();

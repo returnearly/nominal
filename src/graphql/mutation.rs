@@ -4,12 +4,14 @@ use laravel::str::Uuid;
 use super::Resolve;
 use super::inputs::{
     AddIncidentUpdateInput, CreateIncidentInput, CreateMaintenanceWindowInput, CreateMonitorInput,
-    CreateNotificationChannelInput, CreateScheduledReportInput, CreateStatusPageInput, UpdateIncidentInput,
-    UpdateMaintenanceWindowInput, UpdateMonitorInput, UpdateNotificationChannelInput, UpdateScheduledReportInput,
-    UpdateStatusPageInput,
+    CreateNotificationChannelInput, CreateScheduledReportInput, CreateStatusPageInput, UpdateAlertPolicyInput,
+    UpdateIncidentInput, UpdateMaintenanceWindowInput, UpdateMonitorInput, UpdateNotificationChannelInput,
+    UpdateScheduledReportInput, UpdateStatusPageInput,
 };
 use super::scalars::DateTime;
-use super::types::{Incident, MaintenanceWindow, Monitor, NotificationChannel, ScheduledReport, StatusPage, uuid};
+use super::types::{
+    AlertPolicy, Incident, MaintenanceWindow, Monitor, NotificationChannel, ScheduledReport, StatusPage, uuid,
+};
 use crate::actions::{self, MaintenanceWindowInput, model_not_found};
 use crate::models;
 
@@ -125,6 +127,21 @@ impl Mutation {
         actions::sync_monitor_channels(&monitor, &ids).await.resolve()?;
 
         Ok(Monitor(monitor))
+    }
+
+    async fn update_alert_policy(
+        &self,
+        monitor_id: ID,
+        channel_id: ID,
+        input: UpdateAlertPolicyInput,
+    ) -> Result<AlertPolicy> {
+        let monitor = monitor(&monitor_id).await.resolve()?;
+        let channel_id = key(&channel_id, "NotificationChannel").resolve()?;
+        let (channel, policy) = actions::update_alert_policy(&monitor, channel_id, input.into())
+            .await
+            .resolve()?;
+
+        Ok(AlertPolicy(channel, policy))
     }
 
     async fn create_maintenance_window(&self, input: CreateMaintenanceWindowInput) -> Result<MaintenanceWindow> {

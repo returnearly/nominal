@@ -108,6 +108,10 @@ body {
         border-color: var(--color-nm-down);
     }
 
+    .nm-masked {
+        -webkit-text-security: disc;
+    }
+
     .nm-input:disabled {
         opacity: 0.6;
     }

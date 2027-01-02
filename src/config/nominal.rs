@@ -20,6 +20,15 @@ pub struct Nominal {
     pub operator_email: String,
     #[env("INTERFACE_OPERATOR_NAME", default = "Operator")]
     pub operator_name: String,
+    /// A PEM bundle of extra certificate authorities that checks trust.
+    #[env("NOMINAL_CA_BUNDLE")]
+    pub ca_bundle: Option<String>,
+    /// A bearer token for `/metrics`. API tokens work as well.
+    #[env("NOMINAL_METRICS_TOKEN")]
+    pub metrics_token: Option<String>,
+    /// Serves `/metrics` without a token.
+    #[env("NOMINAL_METRICS_PUBLIC", default = false)]
+    pub metrics_public: bool,
     #[env(with = proxy_from_env)]
     pub proxy: ProxyConfig,
     /// Addresses or networks whose `X-Forwarded-*` headers are believed.

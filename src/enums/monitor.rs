@@ -307,3 +307,126 @@ impl HeartbeatSignal {
         self == Self::Finish
     }
 }
+
+/// How a TLS check starts its handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum StartTls {
+    Auto,
+    None,
+    Postgres,
+    Smtp,
+    Imap,
+    Pop3,
+}
+
+impl StartTls {
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::None,
+        Self::Postgres,
+        Self::Smtp,
+        Self::Imap,
+        Self::Pop3,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::None => "none",
+            Self::Postgres => "postgres",
+            Self::Smtp => "smtp",
+            Self::Imap => "imap",
+            Self::Pop3 => "pop3",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::None => "None (direct TLS)",
+            Self::Postgres => "PostgreSQL",
+            Self::Smtp => "SMTP",
+            Self::Imap => "IMAP",
+            Self::Pop3 => "POP3",
+        }
+    }
+
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Auto | Self::None => 443,
+            Self::Postgres => 5432,
+            Self::Smtp => 587,
+            Self::Imap => 143,
+            Self::Pop3 => 110,
+        }
+    }
+
+    /// The negotiation to run on `port`. `Auto` picks it from well-known ports.
+    pub fn for_port(self, port: u16) -> Self {
+        match (self, port) {
+            (Self::Auto, 5432) => Self::Postgres,
+            (Self::Auto, 25 | 587) => Self::Smtp,
+            (Self::Auto, 143) => Self::Imap,
+            (Self::Auto, 110) => Self::Pop3,
+            (Self::Auto, _) => Self::None,
+            (chosen, _) => chosen,
+        }
+    }
+}
+
+/// How a UDP monitor's request body is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyEncoding {
+    Text,
+    Hex,
+    Base64,
+}
+
+impl BodyEncoding {
+    pub const ALL: [Self; 3] = [Self::Text, Self::Hex, Self::Base64];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Hex => "hex",
+            Self::Base64 => "base64",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Hex => "Hex",
+            Self::Base64 => "Base64",
+        }
+    }
+
+    pub fn is_binary(self) -> bool {
+        self != Self::Text
+    }
+
+    /// The bytes to send. Hex and base64 ignore whitespace, and hex accepts a `0x` prefix.
+    pub fn decode(self, body: &str) -> Result<Vec<u8>, &'static str> {
+        use base64::Engine;
+
+        let compact = || body.split_whitespace().collect::<String>();
+
+        match self {
+            Self::Text => Ok(body.as_bytes().to_vec()),
+            Self::Hex => {
+                let compact = compact();
+                let digits = compact
+                    .strip_prefix("0x")
+                    .or_else(|| compact.strip_prefix("0X"))
+                    .unwrap_or(&compact);
+
+                hex::decode(digits).map_err(|_| "The payload must be hex, with two digits per byte.")
+            }
+            Self::Base64 => base64::engine::general_purpose::STANDARD
+                .decode(compact())
+                .map_err(|_| "The payload must be valid base64."),
+        }
+    }
+}

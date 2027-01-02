@@ -158,6 +158,35 @@ mutation {
 }
 ```
 
+## Monitors and alerts
+
+**Alert policies.** Each channel attached to a monitor has its own policy, editable on the monitor form or through GraphQL. By default a channel alerts after 3 failed checks and recovers after 2 successes. Heartbeat monitors use 1 for both, so a single `/error` ping or missed heartbeat alerts.
+
+```graphql
+mutation {
+  updateAlertPolicy(monitorId: "…", channelId: "…", input: {
+    failureThreshold: 2
+    successThreshold: 1
+    sendOnResolved: true
+    reminderIntervalSeconds: 3600
+  }) { failure_threshold reminder_interval_seconds }
+}
+```
+
+Read policies from `monitor { alertPolicies { … } }`. Attach the channel with `syncMonitorChannels` first. `reminderIntervalSeconds: null` or `0` turns reminders off.
+
+**Heartbeat grace period.** `heartbeatGraceSeconds` adds time to the interval before a heartbeat counts as missed. Deleting a monitor frees its slug.
+
+**Conditions.** Expressions are validated when a monitor is saved. The admin's builder supports `has()` and `len()`, and any condition can be edited as text. JSON replies from HTTP, TCP, TLS, UDP, and WebSocket checks are decoded, so `[BODY].status` works on all of them.
+
+**STARTTLS.** TLS checks negotiate STARTTLS on ports 5432 (PostgreSQL), 25 and 587 (SMTP), 143 (IMAP), and 110 (POP3). Set `starttls` to `Postgres`, `Smtp`, `Imap`, or `Pop3` for another port, or `None` for direct TLS.
+
+**Binary UDP payloads.** Set `requestBodyEncoding` to `Hex` or `Base64` to send binary data. `[BODY]` then holds the reply in the same encoding. A UDP monitor on port 123 with no payload sends an NTP request and waits for the reply.
+
+**Retention.** `retentionDays` applies to individual check results. Hourly aggregates are kept for at least 91 days and daily aggregates for at least 366, or longer when `retentionDays` is higher. The history of deleted monitors is removed by the hourly prune.
+
+**Private certificate authorities.** Checks trust the system trust store alongside the public roots. Set `NOMINAL_CA_BUNDLE` to the path of a PEM file to add more. Set it for workers as well as the web server.
+
 ## Status pages
 
 Nominal’s dashboard is admin-only. Publish one or more public status pages (Uptime Kuma-style) instead of using the dashboard as the status page (Gatus-style).
@@ -165,8 +194,9 @@ Nominal’s dashboard is admin-only. Publish one or more public status pages (Up
 Each page can:
 
 - List a subset of monitors, with optional public names (targets hidden by default)
+- Optionally show check details (`showCheckDetails`), monitor tags and grouping by tag (`showTags`), and maintenance window titles and messages (`showMaintenanceDetails`). All three are off by default.
 - Use a custom domain, logo, favicon, theme, footer, and CSS
-- Optionally require a password
+- Optionally require a password (10 attempts per minute per client)
 - Show incidents and scheduled maintenance with a public timeline
 
 Path URL: `/status/{slug}`. Custom domain: CNAME the hostname to Nominal; the page is served at `/` on that host.
@@ -193,6 +223,17 @@ Reverb through Cloudflare needs extra setup; GraphQL HTTP does not.
 ## Prometheus
 
 `GET /metrics` — Redis/cache-backed counters and gauges, prefix `nominal_`. Labels: `monitor`, `type`, `success`, `region`.
+
+Scrapers send a bearer token. Use `NOMINAL_METRICS_TOKEN`, which only opens `/metrics`, or an API token. `NOMINAL_METRICS_PUBLIC=true` serves metrics without a token.
+
+```yaml
+scrape_configs:
+  - job_name: nominal
+    authorization:
+      credentials: your-metrics-token
+    static_configs:
+      - targets: ['nominal.example.com']
+```
 
 ## Badges
 
@@ -247,6 +288,8 @@ The admin is on [http://localhost:8000](http://localhost:8000) (container port 8
 
 The worker, scheduler, and Reverb use the same image with different scripts from `deploy/railway/`. Set `NOMINAL_PROCESS` to `web`, `worker`, `scheduler`, or `reverb` so the health check fits the process. Extra regional workers copy `worker` and change `PROBE_REGION`.
 
+Started with its default command, the image migrates the database and seeds the default probe when none exists. Set `AUTORUN_ENABLED=false` to skip that.
+
 Production images (`linux/amd64` and `linux/arm64`) are published to the GitHub Container Registry on every push to `master` and on version tags:
 
 ```bash
@@ -288,11 +331,21 @@ Existing settings and start commands keep working:
 - `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, and `REDIS_PASSWORD` are used when `REDIS_URL` is unset.
 - `LOG_CHANNEL=stack` expands `LOG_STACK`. `single` logs to daily files, and channels such as `syslog` or `slack` log to stderr.
 - `CACHE_STORE` and `SESSION_DRIVER` still default to `database`.
-- `/var/www/html` points at `/app`, and `php artisan` runs the matching `nominal` command. A `php artisan queue:work` command that listens to a `checks.*` queue also takes `heartbeats` and `alerts`. `AUTORUN_ENABLED=true` still migrates before the web server starts.
+- `/var/www/html` points at `/app`, and `php artisan` runs the matching `nominal` command. A `php artisan queue:work` command that listens to a `checks.*` queue also takes `heartbeats` and `alerts`. The image's default command and `php artisan octane:start` migrate before the web server starts unless `AUTORUN_ENABLED=false`.
 
 Move to `DATABASE_URL`, `REDIS_URL`, and the scripts in `/app/deploy/railway/` when convenient. On Railway, reapply `.railway/railway.ts`.
 
 The migration recreates the queue, cache, and session tables, so queued jobs, failed jobs, cached values, and sessions are dropped and everyone signs in again.
+
+Behavior that changes on upgrade:
+
+- `/metrics` requires a token. See [Prometheus](#prometheus).
+- Status pages hide check details, tags, and maintenance window text until you turn them on for each page.
+- Heartbeat monitors alert on the first failure. Existing heartbeat links on the default thresholds move to 1.
+- Alerts mask credentials in targets and error messages.
+- The next prune removes the check history of monitors that were already deleted.
+- New conditions with invalid syntax are rejected. Conditions already stored on a monitor are kept.
+- TLS checks on ports 5432, 25, 587, 143, and 110 negotiate STARTTLS, and UDP checks on port 123 without a payload send an NTP request.
 
 ## Development
 

@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use app::checking::{
-    DatabaseTransport, DatabaseUrl, DnsTransport, RedisProtocol, RespRedisTransport, RespValue, StreamTcpTransport,
-    StreamWebSocketTransport, TcpTransport, TokioUdpTransport, UdpDnsTransport, UdpTransport, WebSocketRequest,
-    WebSocketTransport,
+    DatabaseTransport, DatabaseUrl, DnsTransport, RedisProtocol, RespRedisTransport, RespValue, SqlxPostgresTransport,
+    StreamTcpTransport, StreamWebSocketTransport, TcpTransport, TokioUdpTransport, UdpDnsTransport, UdpTransport,
+    WebSocketRequest, WebSocketTransport,
 };
-use app::enums::{DnsQueryType, IpFamily, MonitorType};
+use app::enums::{BodyEncoding, DnsQueryType, IpFamily, MonitorType};
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -136,7 +136,14 @@ async fn udp_transport_sends_a_datagram_and_reads_the_reply() {
     });
 
     let outcome = TokioUdpTransport
-        .connect("127.0.0.1", port, TIMEOUT, IpFamily::Any, Some("ping"))
+        .connect(
+            "127.0.0.1",
+            port,
+            TIMEOUT,
+            IpFamily::Any,
+            Some(b"ping"),
+            BodyEncoding::Text,
+        )
         .await;
 
     assert!(outcome.connected, "{:?}", outcome.message);
@@ -212,7 +219,7 @@ async fn redis_server() -> (u16, tokio::task::JoinHandle<Vec<Vec<String>>>) {
             let reply: &[u8] = match command[0].as_str() {
                 "AUTH" | "SELECT" => b"+OK\r\n",
                 "PING" => b"+PONG\r\n",
-                "INFO" => b"$54\r\n# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\n\r\n",
+                "INFO" => b"$84\r\n# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\n\r\n# Replication\r\nrole:master\r\n\r\n",
                 "DBSIZE" => b":42\r\n",
                 _ => b"-ERR unknown command\r\n",
             };
@@ -238,13 +245,14 @@ async fn redis_transport_authenticates_and_reports_server_info() {
     assert!(outcome.connected, "{:?}", outcome.message);
     assert_eq!(
         outcome.body.as_deref(),
-        Some(r#"{"pong":true,"redis_version":"7.2.4","redis_mode":"standalone","dbsize":42}"#)
+        Some(r#"{"pong":true,"redis_version":"7.2.4","redis_mode":"standalone","role":"master","dbsize":42}"#)
     );
 
     drop(outcome);
     let commands = server.await.unwrap();
     assert_eq!(commands[0], ["AUTH", "secret"]);
     assert_eq!(commands[1], ["SELECT", "2"]);
+    assert!(commands.contains(&vec!["INFO".to_string()]));
 }
 
 #[tokio::test]
@@ -324,4 +332,100 @@ async fn websocket_transport_fails_when_the_upgrade_is_refused() {
 
     assert!(!outcome.connected);
     assert_eq!(outcome.message.as_deref(), Some("WebSocket upgrade failed."));
+}
+
+#[tokio::test]
+async fn tcp_transport_reads_a_whole_json_reply() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reply = format!(r#"{{"padding":"{}","status":"ok"}}"#, "x".repeat(3000));
+    let sent = reply.clone();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = [0u8; 16];
+        let _ = socket.read(&mut buffer).await;
+        let (head, tail) = sent.as_bytes().split_at(500);
+        socket.write_all(head).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        socket.write_all(tail).await.unwrap();
+        let _ = socket.read(&mut buffer).await;
+    });
+
+    let outcome = StreamTcpTransport::default()
+        .connect("127.0.0.1", port, TIMEOUT, IpFamily::Any, Some("hello"), None)
+        .await;
+
+    assert_eq!(outcome.body, Some(reply));
+}
+
+#[tokio::test]
+async fn udp_transport_returns_binary_replies_in_the_request_encoding() {
+    for (encoding, expected) in [(BodyEncoding::Hex, "00ff10"), (BodyEncoding::Base64, "AP8Q")] {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut buffer = [0u8; 64];
+            let (read, peer) = server.recv_from(&mut buffer).await.unwrap();
+            server.send_to(&buffer[..read], peer).await.unwrap();
+        });
+
+        let body = encoding.decode(expected).unwrap();
+        let outcome = TokioUdpTransport
+            .connect("127.0.0.1", port, TIMEOUT, IpFamily::Any, Some(&body), encoding)
+            .await;
+
+        assert_eq!(outcome.body.as_deref(), Some(expected));
+    }
+}
+
+/// CI runs both databases side by side, so the MySQL run checks the PostgreSQL server too.
+#[tokio::test]
+async fn postgres_custom_queries_decode_every_column_type() {
+    let configured = std::env::var("DATABASE_URL").unwrap_or_default();
+    let target = if configured.starts_with("postgres") {
+        configured
+    } else if std::env::var("CI").is_ok() {
+        "postgres://postgres:password@127.0.0.1:5432/laravel".into()
+    } else {
+        return;
+    };
+    let url = DatabaseUrl::parse(&target, MonitorType::Postgres).unwrap();
+    let sql = "SELECT true AS flag, 7::int2 AS small, 9000000000::int8 AS big, 42::oid AS oid,
+        1.5::float8 AS ratio, 1.50::numeric(5,2) AS amount, 'text'::varchar AS label, NULL::int AS missing,
+        interval '90 minutes' AS lag, ARRAY[1,2,3] AS list, '10.0.0.1'::inet AS address,
+        '{\"x\":1}'::jsonb AS doc, '{\"x\":1}'::json AS raw, 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid AS id,
+        '2026-12-01 10:20:30'::timestamp AS at, '2026-12-01 10:20:30+02'::timestamptz AS zoned,
+        '2026-12-01'::date AS day, '10:20:30.5'::time AS clock, '\\x6869'::bytea AS bytes,
+        'infinity'::timestamp AS forever, 'pg_class'::regclass AS relation, '[1,5)'::int4range AS span";
+
+    let outcome = SqlxPostgresTransport
+        .connect(&url, Duration::from_secs(10), IpFamily::Any, false, Some(sql), None)
+        .await;
+    assert!(outcome.connected, "{:?}", outcome.message);
+    let body: serde_json::Value = serde_json::from_str(outcome.body.as_deref().unwrap()).unwrap();
+
+    assert_eq!(
+        body["result"],
+        serde_json::json!({
+            "flag": true, "small": 7, "big": 9_000_000_000_i64, "oid": 42, "ratio": 1.5, "amount": "1.50",
+            "label": "text", "missing": null, "lag": "01:30:00", "list": "{1,2,3}", "address": "10.0.0.1",
+            "doc": "{\"x\": 1}", "raw": "{\"x\":1}", "id": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "at": "2026-12-01 10:20:30", "zoned": "2026-12-01 08:20:30+00", "day": "2026-12-01",
+            "clock": "10:20:30.500000", "bytes": "hi", "forever": "infinity", "relation": "pg_class",
+            "span": "[1,5)",
+        })
+    );
+
+    let outcome = SqlxPostgresTransport
+        .connect(
+            &url,
+            Duration::from_secs(10),
+            IpFamily::Any,
+            false,
+            Some("SELECT 1 WHERE false"),
+            None,
+        )
+        .await;
+    assert_eq!(outcome.body.as_deref(), Some(r#"{"result":{"rowCount":0}}"#));
 }

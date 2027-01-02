@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use futures::TryStreamExt;
 use serde_json::Value;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
-use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode, PgValueFormat};
-use sqlx::types::time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
-use sqlx::types::{BigDecimal, JsonValue, Uuid};
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgRow, PgSslMode};
+use sqlx::types::time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use sqlx::types::{BigDecimal, JsonValue};
 use sqlx::{AssertSqlSafe, Column, ConnectOptions, Connection, Either, Executor, Row, TypeInfo, ValueRef};
 
 use super::payload::Payload;
@@ -108,6 +108,13 @@ fn mysql_options(url: &DatabaseUrl, verify_tls: bool) -> MySqlConnectOptions {
         options = options.password(password);
     }
 
+    if verify_tls && url.uses_tls() {
+        let roots = super::tls::extra_roots_pem();
+        if !roots.is_empty() {
+            options = options.ssl_ca_from_pem(roots);
+        }
+    }
+
     if let Some(database) = &url.database {
         options = options.database(database);
     }
@@ -126,6 +133,13 @@ fn postgres_options(url: &DatabaseUrl, verify_tls: bool) -> Result<PgConnectOpti
         .database(url.database.as_deref().unwrap_or("postgres"))
         .ssl_mode(ssl_mode)
         .disable_statement_logging();
+
+    if matches!(ssl_mode, PgSslMode::VerifyCa | PgSslMode::VerifyFull) {
+        let roots = super::tls::extra_roots_pem();
+        if !roots.is_empty() {
+            options = options.ssl_root_cert_from_pem(roots);
+        }
+    }
 
     if let Some(user) = &url.user {
         options = options.username(user);
@@ -185,13 +199,13 @@ async fn inspect_postgres(
 }
 
 macro_rules! queries {
-    ($module:ident, $connection:ty, $database:ty, $decode:path) => {
+    ($module:ident, $connection:ty, $database:ty, $decode:path, $query:path) => {
         mod $module {
             use super::*;
 
             /// Run the monitor's statement, shaped like PHP's: `{rowCount}` for no rows, the row for one, or all rows.
             pub(super) async fn run(connection: &mut $connection, sql: &str) -> Result<Payload, ProbeError> {
-                let query = sqlx::query::<$database>(AssertSqlSafe(sql.to_string()));
+                let query = $query(AssertSqlSafe(sql.to_string()));
                 let mut stream = connection.fetch_many(query);
                 let mut rows = Vec::new();
                 let mut row_count = 0;
@@ -241,8 +255,15 @@ macro_rules! queries {
     };
 }
 
-queries!(mysql, MySqlConnection, sqlx::MySql, mysql_value);
-queries!(postgres, PgConnection, sqlx::Postgres, postgres_value);
+queries!(
+    mysql,
+    MySqlConnection,
+    sqlx::MySql,
+    mysql_value,
+    sqlx::query::<sqlx::MySql>
+);
+// The simple query protocol returns every column as text, whatever its type.
+queries!(postgres, PgConnection, sqlx::Postgres, postgres_value, sqlx::raw_sql);
 
 fn row_payload<R: Row>(row: &R, decode: fn(&R, usize) -> Value) -> Payload {
     Payload::Object(
@@ -284,69 +305,49 @@ fn mysql_value(row: &MySqlRow, index: usize) -> Value {
     Value::Null
 }
 
-/// Decode a PostgreSQL column into the JSON PHP's PDO would produce.
+/// Decode a PostgreSQL column from the text protocol. Booleans and numbers keep their JSON
+/// types, and every other type is the server's own text, as PDO returned it.
 fn postgres_value(row: &PgRow, index: usize) -> Value {
-    if let Some(json) = postgres_json_text(row, index) {
-        return json;
-    }
+    let Some(raw) = row.try_get_raw(index).ok().filter(|raw| !raw.is_null()) else {
+        return Value::Null;
+    };
+    let Ok(bytes) = raw.as_bytes() else {
+        return Value::Null;
+    };
+    let text = lossy(bytes);
 
-    decode_first!(row, index,
-        bool => Value::Bool,
-        i16 => Value::from,
-        i32 => Value::from,
-        i64 => Value::from,
-        f32 => |value| float(f64::from(value)),
-        f64 => float,
-        BigDecimal => |value| Value::String(postgres_numeric(row, index, &value)),
-        String => Value::String,
-        Uuid => |value| Value::String(value.to_string()),
-        JsonValue => |value| Value::String(value.to_string()),
-        PrimitiveDateTime => |value| Value::String(datetime(value)),
-        OffsetDateTime => |value| Value::String(format!("{}+00", datetime(PrimitiveDateTime::new(value.date(), value.time())))),
-        Date => |value| Value::String(date(value)),
-        Time => |value| Value::String(time(value)),
-        Vec<u8> => |value| Value::String(lossy(&value)),
-    );
-
-    Value::Null
-}
-
-/// JSON and JSONB columns as the server's own text, which is what PDO returns (`{"x": 1}` for JSONB).
-fn postgres_json_text(row: &PgRow, index: usize) -> Option<Value> {
-    let name = row.columns().get(index)?.type_info().name();
-    let skip = match name {
-        "JSON" => 0,
-        "JSONB" => 1,
-        _ => return None,
+    let typed = match row.columns()[index].type_info().name() {
+        "BOOL" => Some(Value::Bool(text == "t")),
+        "INT2" | "INT4" | "INT8" | "OID" => text.parse::<i64>().ok().map(Value::from),
+        "FLOAT4" => text.parse::<f32>().ok().map(|value| float(f64::from(value))),
+        "FLOAT8" => text.parse::<f64>().ok().map(float),
+        "TIMESTAMP" => row
+            .try_get::<PrimitiveDateTime, _>(index)
+            .ok()
+            .map(|value| Value::String(datetime(value))),
+        "TIMESTAMPTZ" => row.try_get::<OffsetDateTime, _>(index).ok().map(|value| {
+            let value = value.to_offset(UtcOffset::UTC);
+            Value::String(format!(
+                "{}+00",
+                datetime(PrimitiveDateTime::new(value.date(), value.time()))
+            ))
+        }),
+        "DATE" => row
+            .try_get::<Date, _>(index)
+            .ok()
+            .map(|value| Value::String(date(value))),
+        "TIME" => row
+            .try_get::<Time, _>(index)
+            .ok()
+            .map(|value| Value::String(time(value))),
+        "BYTEA" => row
+            .try_get::<Vec<u8>, _>(index)
+            .ok()
+            .map(|value| Value::String(lossy(&value))),
+        _ => None,
     };
 
-    let raw = row.try_get_raw(index).ok()?;
-
-    if raw.is_null() {
-        return Some(Value::Null);
-    }
-
-    let bytes = raw.as_bytes().ok()?;
-
-    match raw.format() {
-        PgValueFormat::Binary => Some(Value::String(lossy(bytes.get(skip..)?))),
-        PgValueFormat::Text => Some(Value::String(lossy(bytes))),
-    }
-}
-
-/// Render NUMERIC with its display scale, as Postgres's text output does (`1.50`, not `1.5000`).
-fn postgres_numeric(row: &PgRow, index: usize, value: &BigDecimal) -> String {
-    let scale = row
-        .try_get_raw(index)
-        .ok()
-        .filter(|raw| raw.format() == PgValueFormat::Binary)
-        .and_then(|raw| raw.as_bytes().ok())
-        .and_then(|bytes| bytes.get(6..8).map(|scale| u16::from_be_bytes([scale[0], scale[1]])));
-
-    match scale {
-        Some(scale) => value.with_scale(i64::from(scale)).to_plain_string(),
-        None => value.to_plain_string(),
-    }
+    typed.unwrap_or(Value::String(text))
 }
 
 fn float(value: f64) -> Value {

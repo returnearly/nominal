@@ -231,7 +231,8 @@ fn downtime(up: i64, down: i64, seconds: i64) -> Option<i64> {
     (total != 0).then(|| (down as f64 / total as f64 * seconds as f64).round() as i64)
 }
 
-/// Says when the data starts when a monitor's retention pruned part of the period.
+/// Says when raw results start when a monitor's retention pruned part of the period. Uptime
+/// still comes from daily aggregates, but outages are counted from raw results.
 fn note(monitors: &[Monitor], starts_at: Timestamp, at: Timestamp) -> Option<String> {
     let cutoff = monitors
         .iter()
@@ -240,7 +241,7 @@ fn note(monitors: &[Monitor], starts_at: Timestamp, at: Timestamp) -> Option<Str
         .max()?;
 
     Some(format!(
-        "Data starts {}; earlier checks were pruned.",
+        "Outages are counted from {}; earlier checks were pruned.",
         date_label(cutoff)
     ))
 }

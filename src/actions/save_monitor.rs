@@ -7,7 +7,8 @@ use laravel::time::SignedDuration;
 use laravel::validation::InvalidInput;
 
 use crate::actions::{LookupDomainExpiration, detect_domain_expiration_condition, dispatch_monitor_check};
-use crate::enums::{DnsQueryType, HttpMethod, IpFamily, MonitorStatus, MonitorType};
+use crate::conditions::ConditionEvaluator;
+use crate::enums::{BodyEncoding, DnsQueryType, HttpMethod, IpFamily, MonitorStatus, MonitorType, StartTls};
 use crate::models::{Monitor, MonitorCondition, Probe};
 
 /// The fields to change on a monitor. `None` keeps the monitor's current value, or the default
@@ -29,14 +30,17 @@ pub struct MonitorInput {
     pub request_headers: Option<BTreeMap<String, String>>,
     /// A blank value clears the body.
     pub request_body: Option<String>,
+    pub request_body_encoding: Option<BodyEncoding>,
     /// A blank value clears the name.
     pub dns_query_name: Option<String>,
     pub dns_query_type: Option<DnsQueryType>,
     /// `Some(None)` clears the slug.
     pub heartbeat_slug: Option<Option<String>>,
     pub heartbeat_slug_enabled: Option<bool>,
+    pub heartbeat_grace_seconds: Option<i32>,
     pub follow_redirects: Option<bool>,
     pub verify_tls: Option<bool>,
+    pub starttls: Option<StartTls>,
     pub proxy_url: Option<String>,
     pub retention_days: Option<i32>,
     /// `Some(None)` resets the conditions to the type's defaults.
@@ -47,6 +51,7 @@ pub struct MonitorInput {
 
 pub const MAX_TAGS: usize = 32;
 pub const MAX_TAG_LENGTH: usize = 64;
+pub const MAX_HEARTBEAT_GRACE_SECONDS: i32 = 31_536_000;
 
 /// Creates a monitor, or updates `monitor`, then replaces its conditions and probes when asked
 /// (or when it has none) and queues a first check.
@@ -81,6 +86,12 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
         Some(conditions) => conditions.clone().unwrap_or_default(),
         None => current_conditions.clone(),
     };
+
+    if monitor_type.uses_outbound_probe()
+        && let Some(Some(conditions)) = &input.conditions
+    {
+        validate_conditions(conditions, &current_conditions)?;
+    }
 
     if monitor_type.supports_domain_expiration()
         && detect_domain_expiration_condition(&expressions)
@@ -149,6 +160,27 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
     } else {
         None
     };
+    let request_body_encoding = if monitor_type == MonitorType::Udp {
+        input
+            .request_body_encoding
+            .or(existing.map(|monitor| monitor.request_body_encoding))
+            .unwrap_or(BodyEncoding::Text)
+    } else {
+        BodyEncoding::Text
+    };
+    if let Some(body) = &request_body
+        && let Err(message) = request_body_encoding.decode(body)
+    {
+        return Err(InvalidInput::new().with("requestBody", message).into());
+    }
+    let starttls = if monitor_type == MonitorType::Tls {
+        input
+            .starttls
+            .or(existing.map(|monitor| monitor.starttls))
+            .unwrap_or(StartTls::Auto)
+    } else {
+        StartTls::Auto
+    };
     let dns_query_name = if monitor_type.uses_dns_query() {
         input
             .dns_query_name
@@ -195,6 +227,23 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
         return Err(InvalidInput::new().with("heartbeat_slug", message).into());
     }
 
+    let heartbeat_grace_seconds = if heartbeat {
+        input
+            .heartbeat_grace_seconds
+            .or(existing.map(|monitor| monitor.heartbeat_grace_seconds))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    if !(0..=MAX_HEARTBEAT_GRACE_SECONDS).contains(&heartbeat_grace_seconds) {
+        return Err(InvalidInput::new()
+            .with(
+                "heartbeatGraceSeconds",
+                format!("The grace period must be between 0 and {MAX_HEARTBEAT_GRACE_SECONDS} seconds."),
+            )
+            .into());
+    }
+
     let follow_redirects = !monitor_type.uses_http_request()
         || input
             .follow_redirects
@@ -231,7 +280,20 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
                 (None, _) => monitor.target.clone(),
             };
 
+            let rescheduled = heartbeat
+                && monitor.monitor_type.is_heartbeat()
+                && monitor.heartbeat_grace_seconds != heartbeat_grace_seconds;
+            let next_check_at = match monitor.heartbeat_started_at.or(monitor.last_heartbeat_at) {
+                Some(last) if rescheduled => {
+                    let from = monitor.last_checked_at.map_or(last, |checked| checked.max(last));
+                    let window = i64::from(interval_seconds) + i64::from(heartbeat_grace_seconds);
+                    Some(from + SignedDuration::from_secs(window))
+                }
+                _ => monitor.next_check_at,
+            };
+
             update!(monitor {
+                next_check_at,
                 name,
                 description,
                 tags: Some(Json(tags)),
@@ -244,13 +306,16 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
                 method,
                 request_headers,
                 request_body,
+                request_body_encoding,
                 dns_query_name,
                 dns_query_type,
                 heartbeat_token,
                 heartbeat_slug,
                 heartbeat_slug_enabled,
+                heartbeat_grace_seconds,
                 follow_redirects,
                 verify_tls,
+                starttls,
                 proxy_url,
                 retention_days,
             })
@@ -266,7 +331,9 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
                 (None, _) => String::new(),
             };
             let next_check_at = if heartbeat {
-                now + SignedDuration::from_secs(i64::from(interval_seconds.max(10)))
+                now + SignedDuration::from_secs(
+                    i64::from(interval_seconds.max(10)) + i64::from(heartbeat_grace_seconds),
+                )
             } else {
                 now
             };
@@ -284,13 +351,16 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
                 method,
                 request_headers,
                 request_body,
+                request_body_encoding,
                 dns_query_name,
                 dns_query_type,
                 heartbeat_token,
                 heartbeat_slug,
                 heartbeat_slug_enabled,
+                heartbeat_grace_seconds,
                 follow_redirects,
                 verify_tls,
+                starttls,
                 proxy_url,
                 retention_days,
                 status: MonitorStatus::Pending,
@@ -331,6 +401,26 @@ async fn save(input: MonitorInput, monitor: Option<Monitor>) -> laravel::Result<
     Box::pin(dispatch_monitor_check(&mut monitor, true)).await?;
 
     Ok(monitor)
+}
+
+/// Rejects expressions that could never be evaluated. Ones the monitor already stores are kept,
+/// so an older monitor can still be saved unchanged.
+fn validate_conditions(expressions: &[String], stored: &[String]) -> laravel::Result<()> {
+    let mut errors = InvalidInput::new();
+
+    for (index, expression) in expressions.iter().enumerate() {
+        let expression = expression.trim();
+
+        if expression.is_empty() || stored.iter().any(|known| known.trim() == expression) {
+            continue;
+        }
+
+        if let Err(error) = ConditionEvaluator::validate(expression) {
+            errors.add(format!("conditions.{index}"), error.to_string());
+        }
+    }
+
+    if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
 }
 
 async fn sync_conditions(monitor: &Monitor, expressions: &[String]) -> laravel::Result<()> {
@@ -408,8 +498,7 @@ pub fn normalize_heartbeat_slug(slug: &str) -> Option<String> {
     (!slug.is_empty()).then_some(slug)
 }
 
-/// Why a heartbeat slug can't be used, or `None` when it's free. Soft-deleted monitors still hold
-/// their slugs and tokens.
+/// Why a heartbeat slug can't be used, or `None` when it's free. Deleting a monitor frees its slug.
 pub async fn heartbeat_slug_validation_message(
     slug: Option<&str>,
     ignore: Option<Uuid>,

@@ -41,6 +41,23 @@ enum IpFamily {
     Any
 }
 
+"How a TLS check starts its handshake. Auto negotiates STARTTLS on ports 5432, 25, 587, 143 and 110."
+enum StartTls {
+    Auto
+    None
+    Postgres
+    Smtp
+    Imap
+    Pop3
+}
+
+"How a UDP monitor's request body is written."
+enum BodyEncoding {
+    Text
+    Hex
+    Base64
+}
+
 enum HttpMethod {
     GET
     POST
@@ -206,6 +223,24 @@ type NotificationChannel {
     updated_at: DateTime
 }
 
+"When one notification channel hears about one monitor."
+type AlertPolicy {
+    channel: NotificationChannel!
+    failure_threshold: Int!
+    success_threshold: Int!
+    send_on_resolved: Boolean!
+    reminder_interval_seconds: Int
+    triggered: Boolean!
+}
+
+input UpdateAlertPolicyInput {
+    failureThreshold: Int
+    successThreshold: Int
+    sendOnResolved: Boolean
+    "Null or 0 turns reminders off."
+    reminderIntervalSeconds: Int
+}
+
 type Monitor {
     id: ID!
     name: String!
@@ -220,11 +255,13 @@ type Monitor {
     method: HttpMethod
     requestHeaders: [KeyValue!]! @method(name: "graphqlRequestHeaders")
     request_body: String
+    request_body_encoding: BodyEncoding!
     dns_query_name: String
     dns_query_type: DnsQueryType
     heartbeat_token: String
     heartbeat_slug: String
     heartbeat_slug_enabled: Boolean!
+    heartbeat_grace_seconds: Int!
     heartbeatUrl: String @method(name: "heartbeatUrl")
     heartbeatStartUrl: String @method(name: "heartbeatStartUrl")
     heartbeatFinishUrl: String @method(name: "heartbeatFinishUrl")
@@ -238,6 +275,7 @@ type Monitor {
     badgeMarkdown: String @method(name: "badgeMarkdown")
     follow_redirects: Boolean!
     verify_tls: Boolean!
+    starttls: StartTls!
     proxy_url: String
     status: MonitorStatus! @method(name: "effectiveStatus")
     last_checked_at: DateTime
@@ -252,6 +290,7 @@ type Monitor {
     conditions: [MonitorCondition!]! @hasMany
     probes: [Probe!]! @belongsToMany
     notificationChannels: [NotificationChannel!]! @belongsToMany
+    alertPolicies: [AlertPolicy!]!
     checks: [CheckResult!]! @hasMany(relation: "checkResults")
     aggregates: [CheckAggregate!]! @hasMany(relation: "checkAggregates")
     activeMaintenanceWindow: MaintenanceWindow @method(name: "activeMaintenanceWindow")
@@ -270,12 +309,15 @@ input CreateMonitorInput {
     method: HttpMethod
     requestHeaders: [KeyValueInput!]
     requestBody: String
+    requestBodyEncoding: BodyEncoding
     dnsQueryName: String
     dnsQueryType: DnsQueryType
     heartbeatSlug: String
     heartbeatSlugEnabled: Boolean
+    heartbeatGraceSeconds: Int
     followRedirects: Boolean
     verifyTls: Boolean
+    starttls: StartTls
     proxyUrl: String
     retentionDays: Int
     conditions: [String!]
@@ -295,12 +337,15 @@ input UpdateMonitorInput {
     method: HttpMethod
     requestHeaders: [KeyValueInput!]
     requestBody: String
+    requestBodyEncoding: BodyEncoding
     dnsQueryName: String
     dnsQueryType: DnsQueryType
     heartbeatSlug: String
     heartbeatSlugEnabled: Boolean
+    heartbeatGraceSeconds: Int
     followRedirects: Boolean
     verifyTls: Boolean
+    starttls: StartTls
     proxyUrl: String
     retentionDays: Int
     conditions: [String!]
@@ -512,6 +557,9 @@ type StatusPage {
     theme: StatusPageTheme!
     published: Boolean!
     show_targets: Boolean!
+    show_check_details: Boolean!
+    show_tags: Boolean!
+    show_maintenance_details: Boolean!
     passwordProtected: Boolean! @method(name: "isPasswordProtected")
     refresh_seconds: Int!
     pathUrl: String! @method(name: "pathUrl")
@@ -542,6 +590,9 @@ input CreateStatusPageInput {
     theme: StatusPageTheme = Dark
     published: Boolean = false
     showTargets: Boolean = false
+    showCheckDetails: Boolean
+    showTags: Boolean
+    showMaintenanceDetails: Boolean
     password: String
     refreshSeconds: Int
     monitorIds: [ID!]
@@ -561,6 +612,9 @@ input UpdateStatusPageInput {
     theme: StatusPageTheme
     published: Boolean
     showTargets: Boolean
+    showCheckDetails: Boolean
+    showTags: Boolean
+    showMaintenanceDetails: Boolean
     password: String
     refreshSeconds: Int
     monitorIds: [ID!]
@@ -601,6 +655,7 @@ type Mutation @guard(with: ["sanctum"]) {
     updateNotificationChannel(id: ID!, input: UpdateNotificationChannelInput!): NotificationChannel!
     deleteNotificationChannel(id: ID!): Boolean!
     syncMonitorChannels(monitorId: ID!, channelIds: [ID!]!): Monitor!
+    updateAlertPolicy(monitorId: ID!, channelId: ID!, input: UpdateAlertPolicyInput!): AlertPolicy!
     createMaintenanceWindow(input: CreateMaintenanceWindowInput!): MaintenanceWindow!
     updateMaintenanceWindow(id: ID!, input: UpdateMaintenanceWindowInput!): MaintenanceWindow!
     endMaintenanceWindow(id: ID!): MaintenanceWindow!

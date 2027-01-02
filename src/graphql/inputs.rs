@@ -2,14 +2,15 @@ use async_graphql::{ID, InputObject, MaybeUndefined};
 use serde_json::{Map, Value};
 
 use super::enums::{
-    DnsQueryType, HttpMethod, IncidentImpact, IncidentStatus, IpFamily, MonitorType, NotificationChannelType,
-    ScheduledReportCadence, ScheduledReportScope, ScheduledReportType, StatusPageTheme,
+    BodyEncoding, DnsQueryType, HttpMethod, IncidentImpact, IncidentStatus, IpFamily, MonitorType,
+    NotificationChannelType, ScheduledReportCadence, ScheduledReportScope, ScheduledReportType, StartTls,
+    StatusPageTheme,
 };
 use super::scalars::DateTime;
 use super::types::{uuid, uuids};
 use crate::actions::{
-    IncidentInput, IncidentUpdateInput, MaintenanceWindowInput, MonitorInput, NotificationChannelInput,
-    ScheduledReportInput, StatusPageInput, StatusPageListingInput,
+    AlertPolicyInput, IncidentInput, IncidentUpdateInput, MaintenanceWindowInput, MonitorInput,
+    NotificationChannelInput, ScheduledReportInput, StatusPageInput, StatusPageListingInput,
 };
 
 /// `Undefined` keeps the current value, `null` clears it.
@@ -41,12 +42,15 @@ macro_rules! monitor_input {
             pub method: Option<HttpMethod>,
             pub request_headers: Option<Vec<KeyValueInput>>,
             pub request_body: Option<String>,
+            pub request_body_encoding: Option<BodyEncoding>,
             pub dns_query_name: Option<String>,
             pub dns_query_type: Option<DnsQueryType>,
             pub heartbeat_slug: MaybeUndefined<String>,
             pub heartbeat_slug_enabled: Option<bool>,
+            pub heartbeat_grace_seconds: Option<i32>,
             pub follow_redirects: Option<bool>,
             pub verify_tls: Option<bool>,
+            pub starttls: Option<StartTls>,
             pub proxy_url: Option<String>,
             pub retention_days: Option<i32>,
             pub conditions: MaybeUndefined<Vec<String>>,
@@ -66,6 +70,9 @@ macro_rules! monitor_input {
                         .request_headers
                         .map(|pairs| pairs.into_iter().map(|pair| (pair.key, pair.value)).collect()),
                     request_body: self.request_body,
+                    request_body_encoding: self.request_body_encoding.map(Into::into),
+                    heartbeat_grace_seconds: self.heartbeat_grace_seconds,
+                    starttls: self.starttls.map(Into::into),
                     dns_query_name: self.dns_query_name,
                     dns_query_type: self.dns_query_type.map(Into::into),
                     heartbeat_slug: presence(self.heartbeat_slug, |slug| slug),
@@ -125,6 +132,26 @@ impl From<UpdateMonitorInput> for MonitorInput {
         };
 
         input.shared(base)
+    }
+}
+
+/// Changes to when a channel hears about a monitor; omitted fields keep their values.
+#[derive(InputObject)]
+pub struct UpdateAlertPolicyInput {
+    pub failure_threshold: Option<i32>,
+    pub success_threshold: Option<i32>,
+    pub send_on_resolved: Option<bool>,
+    pub reminder_interval_seconds: MaybeUndefined<i32>,
+}
+
+impl From<UpdateAlertPolicyInput> for AlertPolicyInput {
+    fn from(input: UpdateAlertPolicyInput) -> Self {
+        Self {
+            failure_threshold: input.failure_threshold,
+            success_threshold: input.success_threshold,
+            send_on_resolved: input.send_on_resolved,
+            reminder_interval_seconds: presence(input.reminder_interval_seconds, |seconds| seconds),
+        }
     }
 }
 
@@ -379,6 +406,9 @@ macro_rules! status_page_input {
             pub favicon_url: Option<String>,
             pub footer_text: Option<String>,
             pub custom_css: Option<String>,
+            pub show_check_details: Option<bool>,
+            pub show_tags: Option<bool>,
+            pub show_maintenance_details: Option<bool>,
             pub password: MaybeUndefined<String>,
             pub refresh_seconds: Option<i32>,
             pub monitor_ids: MaybeUndefined<Vec<ID>>,
@@ -426,6 +456,9 @@ macro_rules! status_page_input {
                     theme: input.theme.map(Into::into),
                     published: input.published,
                     show_targets: input.show_targets,
+                    show_check_details: input.show_check_details,
+                    show_tags: input.show_tags,
+                    show_maintenance_details: input.show_maintenance_details,
                     password: presence(input.password, |password| password),
                     refresh_seconds: input.refresh_seconds,
                     listings,

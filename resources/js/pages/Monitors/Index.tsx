@@ -47,6 +47,7 @@ export default function Index({
     return (
         <AdminLayout
             title="Monitors"
+            downCount={stats.down}
             actions={
                 !apiManaged && (
                     <Link href="/admin/monitors/create" className="nm-btn nm-btn-primary">

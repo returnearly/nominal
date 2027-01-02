@@ -74,7 +74,8 @@ pub use save_monitor::{
     normalize_heartbeat_slug, normalize_tags, save_monitor,
 };
 pub use save_notification_channel::{
-    MAX_MINIMUM_OPEN_SECONDS, NotificationChannelInput, save_notification_channel, sync_monitor_channels,
+    AlertPolicyInput, MAX_MINIMUM_OPEN_SECONDS, NotificationChannelInput, default_alert_thresholds,
+    save_notification_channel, sync_monitor_channels, update_alert_policy,
 };
 pub use save_scheduled_report::{
     ScheduledReportInput, contains_invalid_recipient, normalize_recipients, save_scheduled_report,
@@ -84,8 +85,8 @@ pub use scheduled_reports::{
     send_due_scheduled_reports, send_scheduled_report,
 };
 pub use status_page_snapshot::{
-    IncidentView, LocalTime, PageView, StatusPageSnapshot, load_recent_check_results, public_status_page_by_host,
-    public_status_page_by_slug,
+    IncidentView, LocalTime, PageView, StatusPageSnapshot, load_recent_check_results, probe_names,
+    public_status_page_by_host, public_status_page_by_slug,
 };
 pub use status_pages::{
     IncidentInput, IncidentUpdateInput, StatusPageInput, StatusPageListingInput, add_incident_update, save_incident,
@@ -139,16 +140,14 @@ pub(crate) async fn socket_result(
     }
 }
 
-/// The context every raw socket check exposes: the reply as both `[BODY]` and the raw body.
+/// The context every raw socket check exposes. JSON replies are decoded for `[BODY]` paths, and
+/// the raw text stays available to a bare `[BODY]`.
 pub(crate) fn socket_context(outcome: &SocketOutcome) -> CheckContext {
     CheckContext {
         response_time_ms: outcome.latency_ms,
         ip: outcome.ip.clone(),
         connected: outcome.connected,
-        body: outcome
-            .body
-            .clone()
-            .map_or(serde_json::Value::Null, serde_json::Value::String),
+        body: CheckContext::decode_body(outcome.body.as_deref()),
         raw_body: outcome.body.clone(),
         ..CheckContext::default()
     }

@@ -1,6 +1,16 @@
 import { Link } from '@inertiajs/react';
 
-import { Grid, Input, MultiSelect, ResourceForm, Select, TagsInput, Textarea, Toggle } from '@/components/form';
+import {
+    Grid,
+    Input,
+    MultiSelect,
+    ResourceForm,
+    SecretInput,
+    Select,
+    TagsInput,
+    Textarea,
+    Toggle,
+} from '@/components/form';
 import { API_MANAGED_NOTICE, CopyField, DeleteAction, Notice, Panel } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { useResourceForm } from '@/lib/form';
@@ -8,6 +18,14 @@ import { slugify } from '@/lib/format';
 import type { Choice, MonitorType } from '@/types';
 
 type Header = { name: string; value: string };
+
+type AlertPolicy = {
+    channel_id: string;
+    failure_threshold: number | string;
+    success_threshold: number | string;
+    send_on_resolved: boolean;
+    reminder_interval_seconds: number | string | null;
+};
 
 type Monitor = {
     id: string | null;
@@ -24,6 +42,9 @@ type Monitor = {
     enabled: boolean;
     follow_redirects: boolean;
     verify_tls: boolean;
+    starttls: string;
+    request_body_encoding: string;
+    heartbeat_grace_seconds: number | string;
     proxy_url: string | null;
     request_headers: Header[];
     request_body: string | null;
@@ -34,6 +55,7 @@ type Monitor = {
     conditions: string[];
     probe_ids: string[];
     channel_ids: string[];
+    alert_policies: AlertPolicy[];
 };
 
 type TypeInfo = {
@@ -47,15 +69,33 @@ type TypeInfo = {
     proxy: boolean;
     database: boolean;
     outbound: boolean;
+    failure_threshold: number;
+    success_threshold: number;
     conditions: string[];
     placeholders: string[];
 };
 
 type Placeholders = Record<string, { comparators: string[]; comparator: string; value: string }>;
 
-type Condition =
-    | { raw: string }
-    | { raw?: undefined; placeholder: string; path: string; comparator: string; value: string };
+type ConditionFunction = '' | 'has' | 'len';
+
+type BuiltCondition = {
+    raw?: undefined;
+    fn: ConditionFunction;
+    placeholder: string;
+    path: string;
+    comparator: string;
+    value: string;
+};
+
+type Condition = { raw: string } | BuiltCondition;
+
+const FUNCTIONS: Choice[] = [
+    { value: '', label: 'Value' },
+    { value: 'has', label: 'has()' },
+    { value: 'len', label: 'len()' },
+];
+const LENGTH_COMPARATORS = ['>', '>=', '<', '<=', '==', '!='];
 
 const TARGETS: Record<MonitorType, string> = {
     http: 'https://example.com/health',
@@ -76,21 +116,72 @@ const BODIES: Partial<Record<MonitorType, string>> = {
     graphql: 'Sent as {"query": "..."} with Content-Type application/json.',
     mysql: 'Optional SQL. Defaults to version, plus a table list when a database is set.',
     postgres: 'Optional SQL. Defaults to version, plus a table list when a database is set.',
-    redis: 'Optional Redis command (PING, INFO, DBSIZE). Defaults to PING, INFO server, and DBSIZE.',
+    redis: 'Optional Redis command (PING, INFO, DBSIZE). Defaults to PING, INFO, and DBSIZE.',
+    udp: 'Optional payload. The check waits for a reply. Left empty on port 123, it sends an NTP request.',
 };
 
 function parse(expression: string, known: Placeholders): Condition {
-    const match = /^\s*(\[[A-Z_]+\])(\S*?)\s*(==|!=|<=|>=|<|>)\s*(.*?)\s*$/s.exec(expression);
-    if (!match || !known[match[1]] || (match[2] && match[1] !== '[BODY]')) {
+    const match =
+        /^\s*(?:(has|len)\(\s*(\[[A-Z_]+\])([.[]\S*?)?\s*\)|(\[[A-Z_]+\])([.[]\S*?)?)\s*(==|!=|<=|>=|<|>)\s*(.*?)\s*$/s.exec(
+            expression,
+        );
+    if (!match) {
         return { raw: expression };
     }
-    return { placeholder: match[1], path: match[2], comparator: match[3], value: match[4] };
+    const fn = (match[1] ?? '') as ConditionFunction;
+    const placeholder = match[2] ?? match[4];
+    const path = match[3] ?? match[5] ?? '';
+    if (!known[placeholder] || (path && placeholder !== '[BODY]')) {
+        return { raw: expression };
+    }
+    return { fn, placeholder, path, comparator: match[6], value: match[7] };
+}
+
+function normalizePath(path: string): string {
+    const trimmed = path.trim();
+    return trimmed && !/^[.[]/.test(trimmed) ? `.${trimmed}` : trimmed;
 }
 
 function compose(condition: Condition): string {
-    return condition.raw !== undefined
-        ? condition.raw
-        : `${condition.placeholder}${condition.path} ${condition.comparator} ${condition.value}`.trim();
+    if (condition.raw !== undefined) {
+        return condition.raw;
+    }
+    const target = `${condition.placeholder}${condition.placeholder === '[BODY]' ? normalizePath(condition.path) : ''}`;
+    const left = condition.fn ? `${condition.fn}(${target})` : target;
+    return `${left} ${condition.comparator} ${condition.value}`.trim();
+}
+
+function comparators(condition: BuiltCondition, known: Placeholders): string[] {
+    if (condition.fn === 'has') {
+        return ['==', '!='];
+    }
+    return condition.fn === 'len' ? LENGTH_COMPARATORS : known[condition.placeholder].comparators;
+}
+
+function build(fn: ConditionFunction, placeholder: string, path: string, known: Placeholders): BuiltCondition {
+    const defaults = {
+        '': { comparator: known[placeholder].comparator, value: known[placeholder].value },
+        has: { comparator: '==', value: 'true' },
+        len: { comparator: '>', value: '0' },
+    }[fn];
+    return { fn, placeholder, path: placeholder === '[BODY]' ? path : '', ...defaults };
+}
+
+function defaultPolicy(channel_id: string, type: TypeInfo): AlertPolicy {
+    return {
+        channel_id,
+        failure_threshold: type.failure_threshold,
+        success_threshold: type.success_threshold,
+        send_on_resolved: true,
+        reminder_interval_seconds: null,
+    };
+}
+
+function payloadHint(type: TypeInfo, encoding: string): string | undefined {
+    if (type.value === 'udp' && encoding !== 'text') {
+        return `Bytes written as ${encoding === 'hex' ? 'hex, such as 1b00ff' : 'base64'}. [BODY] holds the reply in the same encoding.`;
+    }
+    return BODIES[type.value] ?? (type.http ? undefined : 'Optional payload written after connecting.');
 }
 
 const choices = (values: string[]) => values.map((value) => ({ value, label: value }));
@@ -108,6 +199,8 @@ export default function Form({
     methods,
     dnsTypes,
     ipFamilies,
+    startTlsOptions,
+    bodyEncodings,
 }: {
     monitor: Monitor;
     readOnly: boolean;
@@ -121,6 +214,8 @@ export default function Form({
     methods: Choice[];
     dnsTypes: Choice[];
     ipFamilies: Choice[];
+    startTlsOptions: Choice[];
+    bodyEncodings: Choice[];
 }) {
     const form = useResourceForm(
         '/admin/monitors',
@@ -130,8 +225,17 @@ export default function Form({
             method: monitor.method ?? 'GET',
             dns_query_type: monitor.dns_query_type ?? 'A',
             conditions: monitor.conditions.map((expression) => parse(expression, placeholders)),
+            alert_policies: monitor.channel_ids.map(
+                (id) =>
+                    monitor.alert_policies.find((policy) => policy.channel_id === id) ??
+                    defaultPolicy(id, types.find((candidate) => candidate.value === monitor.type) ?? types[0]),
+            ),
         },
-        (data) => ({ ...data, conditions: data.conditions.map(compose) }),
+        (data) => ({
+            ...data,
+            heartbeat_grace_seconds: data.heartbeat_grace_seconds === '' ? 0 : data.heartbeat_grace_seconds,
+            conditions: data.conditions.map(compose),
+        }),
     );
     const { data, errors, bind, set, patch } = form;
     const type = types.find((candidate) => candidate.value === data.type) ?? types[0];
@@ -148,6 +252,16 @@ export default function Form({
             conditions: next.conditions.map((expression) => parse(expression, placeholders)),
             probe_ids: data.probe_ids.length ? data.probe_ids : defaultProbes,
             target: next.outbound && !type.outbound ? '' : data.target,
+            alert_policies: data.alert_policies.map((policy) =>
+                Number(policy.failure_threshold) === type.failure_threshold &&
+                Number(policy.success_threshold) === type.success_threshold
+                    ? {
+                          ...policy,
+                          failure_threshold: next.failure_threshold,
+                          success_threshold: next.success_threshold,
+                      }
+                    : policy,
+            ),
         });
     };
 
@@ -159,12 +273,12 @@ export default function Form({
         });
     };
 
-    const fresh = (placeholder: string): Condition => ({
-        placeholder,
-        path: '',
-        comparator: placeholders[placeholder].comparator,
-        value: placeholders[placeholder].value,
-    });
+    const fresh = (placeholder: string): Condition => build('', placeholder, '', placeholders);
+    const editPolicy = (index: number, change: Partial<AlertPolicy>) =>
+        set(
+            'alert_policies',
+            data.alert_policies.map((policy, at) => (at === index ? { ...policy, ...change } : policy)),
+        );
 
     const editCondition = (index: number, condition: Condition) =>
         setConditions(data.conditions.map((other, at) => (at === index ? condition : other)));
@@ -226,6 +340,14 @@ export default function Form({
                                 <Select label="Query type" options={dnsTypes} {...bind('dns_query_type')} />
                             </>
                         )}
+                        {type.value === 'tls' && (
+                            <Select
+                                label="STARTTLS"
+                                options={startTlsOptions}
+                                hint="Automatic negotiates STARTTLS on ports 5432 (PostgreSQL), 25 and 587 (SMTP), 143 (IMAP), and 110 (POP3)."
+                                {...bind('starttls')}
+                            />
+                        )}
                         {type.http && <Select label="Method" options={methods} {...bind('method')} />}
                         {type.outbound && <Select label="IP family" options={ipFamilies} {...bind('ip_family')} />}
                         {!type.outbound && (
@@ -283,6 +405,16 @@ export default function Form({
                             }
                             {...bind('interval_seconds')}
                         />
+                        {!type.outbound && (
+                            <Input
+                                type="number"
+                                min={0}
+                                max={31536000}
+                                label="Grace period (seconds)"
+                                hint="Extra time after the interval before a heartbeat counts as missed."
+                                {...bind('heartbeat_grace_seconds')}
+                            />
+                        )}
                         {type.outbound && (
                             <Input
                                 required
@@ -304,6 +436,7 @@ export default function Form({
                             min={1}
                             max={3650}
                             label="Keep history (days)"
+                            hint="For individual checks. Hourly totals are kept at least 90 days and daily totals at least a year."
                             {...bind('retention_days')}
                         />
                         <div className="flex flex-col gap-3 sm:col-span-2">
@@ -337,7 +470,7 @@ export default function Form({
                                 <fieldset className="flex flex-col gap-2">
                                     <legend className="mb-2 text-sm font-medium">Headers</legend>
                                     {data.request_headers.map((header, index) => (
-                                        <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-start gap-2">
+                                        <div key={index} className="grid grid-cols-[2fr_3fr_auto] items-start gap-2">
                                             <Input
                                                 required
                                                 mono
@@ -347,8 +480,7 @@ export default function Form({
                                                 error={errors[`request_headers.${index}.name`]}
                                                 onChange={(name) => editHeader(index, { name })}
                                             />
-                                            <Input
-                                                mono
+                                            <SecretInput
                                                 ariaLabel="Header value"
                                                 placeholder="Value"
                                                 value={header.value}
@@ -384,15 +516,21 @@ export default function Form({
                                     )}
                                 </fieldset>
                             )}
+                            {type.value === 'udp' && (
+                                <div className="sm:w-64">
+                                    <Select
+                                        label="Payload encoding"
+                                        options={bodyEncodings}
+                                        {...bind('request_body_encoding')}
+                                    />
+                                </div>
+                            )}
                             {type.body && (
                                 <Textarea
                                     mono
                                     rows={4}
                                     label={type.database ? 'Command' : type.http ? 'Body' : 'Payload'}
-                                    hint={
-                                        BODIES[type.value] ??
-                                        (type.http ? undefined : 'Optional payload written after connecting.')
-                                    }
+                                    hint={payloadHint(type, data.request_body_encoding)}
                                     {...bind('request_body')}
                                 />
                             )}
@@ -403,7 +541,7 @@ export default function Form({
                 {type.outbound && (
                     <Panel
                         title="Conditions"
-                        description="Every condition must pass for the monitor to be healthy. Use pat(*text*) to match a substring."
+                        description="Every condition must pass for the monitor to be healthy. Use pat(*text*) to match a substring, has() to check that a path exists, and len() to measure it."
                     >
                         <div className="flex flex-col gap-2">
                             {data.conditions.map((condition, index) => {
@@ -417,13 +555,34 @@ export default function Form({
                                                         required
                                                         mono
                                                         ariaLabel="Condition"
+                                                        placeholder="len([BODY].items) > 0"
                                                         value={condition.raw}
                                                         onChange={(raw) => editCondition(index, { raw })}
                                                     />
                                                 </div>
                                             ) : (
                                                 <>
-                                                    <div className="w-64 max-w-full">
+                                                    <div className="w-24">
+                                                        <Select
+                                                            ariaLabel="Function"
+                                                            options={FUNCTIONS}
+                                                            value={condition.fn}
+                                                            onChange={(fn) =>
+                                                                editCondition(
+                                                                    index,
+                                                                    build(
+                                                                        fn as ConditionFunction,
+                                                                        fn && type.placeholders.includes('[BODY]')
+                                                                            ? '[BODY]'
+                                                                            : condition.placeholder,
+                                                                        condition.path,
+                                                                        placeholders,
+                                                                    ),
+                                                                )
+                                                            }
+                                                        />
+                                                    </div>
+                                                    <div className="w-56 max-w-full">
                                                         <Select
                                                             ariaLabel="Placeholder"
                                                             options={choices([
@@ -433,7 +592,17 @@ export default function Form({
                                                                 ]),
                                                             ])}
                                                             value={condition.placeholder}
-                                                            onChange={(value) => editCondition(index, fresh(value))}
+                                                            onChange={(value) =>
+                                                                editCondition(
+                                                                    index,
+                                                                    build(
+                                                                        condition.fn,
+                                                                        value,
+                                                                        condition.path,
+                                                                        placeholders,
+                                                                    ),
+                                                                )
+                                                            }
                                                         />
                                                     </div>
                                                     {condition.placeholder === '[BODY]' && (
@@ -449,12 +618,12 @@ export default function Form({
                                                             />
                                                         </div>
                                                     )}
-                                                    <div className="w-20">
+                                                    <div className="w-24">
                                                         <Select
                                                             ariaLabel="Comparator"
                                                             options={choices([
                                                                 ...new Set([
-                                                                    ...placeholders[condition.placeholder].comparators,
+                                                                    ...comparators(condition, placeholders),
                                                                     condition.comparator,
                                                                 ]),
                                                             ])}
@@ -464,7 +633,7 @@ export default function Form({
                                                             }
                                                         />
                                                     </div>
-                                                    <div className="min-w-32 flex-1">
+                                                    <div className="min-w-24 flex-1">
                                                         <Input
                                                             required
                                                             mono
@@ -477,6 +646,29 @@ export default function Form({
                                                     </div>
                                                 </>
                                             )}
+                                            {!readOnly &&
+                                                (condition.raw === undefined ||
+                                                    parse(condition.raw, placeholders).raw === undefined) && (
+                                                    <button
+                                                        type="button"
+                                                        className="nm-btn nm-btn-ghost"
+                                                        title={
+                                                            condition.raw === undefined
+                                                                ? 'Edit this condition as text'
+                                                                : 'Edit this condition with the builder'
+                                                        }
+                                                        onClick={() =>
+                                                            editCondition(
+                                                                index,
+                                                                condition.raw === undefined
+                                                                    ? { raw: compose(condition) }
+                                                                    : parse(condition.raw, placeholders),
+                                                            )
+                                                        }
+                                                    >
+                                                        {condition.raw === undefined ? 'Text' : 'Builder'}
+                                                    </button>
+                                                )}
                                             <button
                                                 type="button"
                                                 className="nm-btn nm-btn-ghost"
@@ -497,13 +689,22 @@ export default function Form({
                                 </p>
                             )}
                             {!readOnly && (
-                                <button
-                                    type="button"
-                                    className="nm-btn nm-btn-ghost nm-btn-sm self-start"
-                                    onClick={() => setConditions([...data.conditions, fresh(type.placeholders[0])])}
-                                >
-                                    Add condition
-                                </button>
+                                <div className="flex flex-wrap gap-2">
+                                    <button
+                                        type="button"
+                                        className="nm-btn nm-btn-ghost nm-btn-sm"
+                                        onClick={() => setConditions([...data.conditions, fresh(type.placeholders[0])])}
+                                    >
+                                        Add condition
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="nm-btn nm-btn-ghost nm-btn-sm"
+                                        onClick={() => setConditions([...data.conditions, { raw: '' }])}
+                                    >
+                                        Add text condition
+                                    </button>
+                                </div>
                             )}
                         </div>
                     </Panel>
@@ -528,9 +729,86 @@ export default function Form({
                                 </Link>
                             }
                             {...bind('channel_ids')}
+                            onChange={(ids) =>
+                                patch({
+                                    channel_ids: ids,
+                                    alert_policies: ids.map(
+                                        (id) =>
+                                            data.alert_policies.find((policy) => policy.channel_id === id) ??
+                                            defaultPolicy(id, type),
+                                    ),
+                                })
+                            }
                         />
                     </Grid>
                 </Panel>
+
+                {data.alert_policies.length > 0 && (
+                    <Panel
+                        title="Alerting"
+                        description="When each channel hears about this monitor. Thresholds count consecutive checks."
+                    >
+                        <div className="flex flex-col gap-6">
+                            {data.alert_policies.map((policy, index) => {
+                                const error = (field: string) => errors[`alert_policies.${index}.${field}`];
+                                return (
+                                    <fieldset
+                                        key={policy.channel_id}
+                                        className="flex min-w-0 flex-col gap-3 border-t border-nm-celadon/15 pt-4 first:border-0 first:pt-0"
+                                    >
+                                        <legend className="float-left text-sm font-semibold">
+                                            {channels.find((channel) => channel.value === policy.channel_id)?.label}
+                                        </legend>
+                                        <div className="grid gap-4 sm:grid-cols-3">
+                                            <Input
+                                                required
+                                                type="number"
+                                                min={1}
+                                                max={1000}
+                                                label="Failures before alert"
+                                                value={policy.failure_threshold}
+                                                error={error('failure_threshold')}
+                                                onChange={(failure_threshold) =>
+                                                    editPolicy(index, { failure_threshold })
+                                                }
+                                            />
+                                            <Input
+                                                required
+                                                type="number"
+                                                min={1}
+                                                max={1000}
+                                                label="Successes before recovery"
+                                                value={policy.success_threshold}
+                                                error={error('success_threshold')}
+                                                onChange={(success_threshold) =>
+                                                    editPolicy(index, { success_threshold })
+                                                }
+                                            />
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                max={31536000}
+                                                label="Remind every (seconds)"
+                                                placeholder="Off"
+                                                hint="Leave empty for no reminders."
+                                                value={policy.reminder_interval_seconds}
+                                                error={error('reminder_interval_seconds')}
+                                                onChange={(reminder_interval_seconds) =>
+                                                    editPolicy(index, { reminder_interval_seconds })
+                                                }
+                                            />
+                                        </div>
+                                        <Toggle
+                                            label="Notify on recovery"
+                                            value={policy.send_on_resolved}
+                                            onChange={(send_on_resolved) => editPolicy(index, { send_on_resolved })}
+                                        />
+                                    </fieldset>
+                                );
+                            })}
+                        </div>
+                    </Panel>
+                )}
             </ResourceForm>
         </AdminLayout>
     );

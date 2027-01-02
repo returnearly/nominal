@@ -1,4 +1,7 @@
-use app::actions::{MaintenanceWindowInput, record_check_result, start_monitor_maintenance};
+use app::actions::{
+    AlertPolicyInput, MaintenanceWindowInput, record_check_result, start_monitor_maintenance, sync_monitor_channels,
+    update_alert_policy,
+};
 use app::checking::ProbeResult;
 use app::enums::{AlertKind, MonitorType, NotificationChannelType};
 use app::jobs::DeliverAlert;
@@ -275,6 +278,8 @@ async fn builds_messages_for_each_channel_type(_app: Application) -> laravel::Re
                 && body["monitor"]["name"] == "Primary DB"
                 && body["monitor"]["tags"] == json!(["prod", "db"])
                 && body["monitor"]["type"] == "postgres"
+                && body["monitor"]["target"].as_str().unwrap().contains("db.internal")
+                && !body.to_string().contains("secret")
                 && body["result"]["message"] == "Connection refused"
         })
     });
@@ -298,6 +303,7 @@ async fn builds_messages_for_each_channel_type(_app: Application) -> laravel::Re
         sent.message::<ChannelMail>().is_some_and(|mail| {
             mail.subject == "Nominal: monitor is down"
                 && mail.lines.contains(&"Monitor: Primary DB".to_string())
+                && !mail.lines.iter().any(|line| line.contains("secret"))
                 && mail.lines.contains(&"Tags: prod, db".to_string())
                 && mail.lines.contains(&"Detail: Connection refused".to_string())
         })
@@ -518,6 +524,86 @@ async fn alerts_are_queued_per_channel_and_retried(app: Application) -> laravel:
 
     app.job(job).attempt(4).await.assert_succeeded();
     assert!(!pivot(&monitor).await?.triggered);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn heartbeats_alert_and_recover_on_the_first_result(app: Application) -> laravel::Result<()> {
+    let notifications = notification::fake();
+    let monitor = create!(Monitor {
+        name: "Backup",
+        monitor_type: MonitorType::Heartbeat,
+        target: "/api/heartbeat/hidden-token",
+        heartbeat_token: "hidden-token",
+    })
+    .await?;
+    let slack = channel(
+        NotificationChannelType::Slack,
+        r#"{"webhook_url":"https://hooks.slack.test/abc"}"#,
+    )
+    .await?;
+    sync_monitor_channels(&monitor, &[slack.id]).await?;
+
+    app.post("/api/heartbeat/hidden-token/error").await.assert_ok();
+    assert_eq!(kinds(&notifications), [AlertKind::Down]);
+    notifications.assert_sent_where::<MonitorAlert>(|sent| {
+        sent.message::<Webhook>()
+            .is_some_and(|body| !body.to_string().contains("hidden-token"))
+    });
+
+    app.post("/api/heartbeat/hidden-token").await.assert_ok();
+    assert_eq!(kinds(&notifications), [AlertKind::Down, AlertKind::Recovered]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn alert_policies_change_without_resetting_state(_app: Application) -> laravel::Result<()> {
+    let notifications = notification::fake();
+    let mut monitor = monitor().await?;
+    let slack = channel(
+        NotificationChannelType::Slack,
+        r#"{"webhook_url":"https://hooks.slack.test/abc"}"#,
+    )
+    .await?;
+
+    assert!(
+        update_alert_policy(&monitor, slack.id, AlertPolicyInput::default())
+            .await
+            .is_err()
+    );
+    sync_monitor_channels(&monitor, &[slack.id]).await?;
+    assert_eq!(pivot(&monitor).await?.failure_threshold, 3);
+
+    let policy = AlertPolicyInput {
+        failure_threshold: Some(1),
+        reminder_interval_seconds: Some(Some(600)),
+        ..AlertPolicyInput::default()
+    };
+    update_alert_policy(&monitor, slack.id, policy).await?;
+    record_check_result(&mut monitor, None, &failure()).await?;
+    assert_eq!(kinds(&notifications), [AlertKind::Down]);
+
+    let policy = AlertPolicyInput {
+        send_on_resolved: Some(false),
+        reminder_interval_seconds: Some(Some(0)),
+        ..AlertPolicyInput::default()
+    };
+    update_alert_policy(&monitor, slack.id, policy).await?;
+    sync_monitor_channels(&monitor, &[slack.id]).await?;
+
+    let state = pivot(&monitor).await?;
+    assert!(state.triggered);
+    assert_eq!((state.failure_threshold, state.success_threshold), (1, 2));
+    assert!(!state.send_on_resolved);
+    assert_eq!(state.reminder_interval_seconds, None);
+
+    let invalid = AlertPolicyInput {
+        failure_threshold: Some(0),
+        ..AlertPolicyInput::default()
+    };
+    assert!(update_alert_policy(&monitor, slack.id, invalid).await.is_err());
 
     Ok(())
 }

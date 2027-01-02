@@ -96,7 +96,8 @@ async fn renders_a_published_page_without_monitor_targets(app: Application) -> l
         .assert_see("Customer services")
         .assert_see("All systems operational")
         .assert_see("API")
-        .assert_see("core")
+        .assert_see("Services")
+        .assert_dont_see_html(r#"<li class="nm-tag">core</li>"#)
         .assert_dont_see("Internal API")
         .assert_dont_see("https://secret.internal/health");
 
@@ -138,6 +139,20 @@ async fn monitor_tiles_show_recent_checks_with_details(app: Application) -> lara
             passed: false,
             actual: 503.into(),
         }]),
+    })
+    .await?;
+
+    app.get("/status/acme")
+        .await
+        .assert_ok()
+        .assert_see_html("<span>1.5s</span>")
+        .assert_dont_see("Unexpected status")
+        .assert_dont_see("US East")
+        .assert_dont_see("[STATUS] == 200");
+
+    laravel::model::update!(page {
+        show_check_details: true,
+        show_tags: true,
     })
     .await?;
 
@@ -203,9 +218,15 @@ async fn shows_active_incidents_and_their_timeline(app: Application) -> laravel:
         .assert_see("Minor impact")
         .assert_see("We are looking into elevated latency.");
 
+    let affected = monitor("Internal API", MonitorStatus::Down, &[]).await?;
+    list(&page, &affected, Some("Public API")).await?;
+    incident.monitors().attach(&affected).await?;
+
     app.get(format!("/status/acme/incidents/{}", incident.id))
         .await
         .assert_ok()
+        .assert_see("Public API")
+        .assert_dont_see("Internal API")
         .assert_see("API latency")
         .assert_see("We are looking into elevated latency.")
         .assert_see("Investigating");
@@ -228,7 +249,7 @@ async fn shows_active_incidents_and_their_timeline(app: Application) -> laravel:
 
 #[laravel::test]
 async fn lists_upcoming_maintenance_separately(app: Application) -> laravel::Result<()> {
-    let page = page("Acme Status", "acme").await?;
+    let mut page = page("Acme Status", "acme").await?;
     let monitor = monitor("API", MonitorStatus::Up, &[]).await?;
     list(&page, &monitor, None).await?;
     let window = create!(MaintenanceWindow {
@@ -239,6 +260,18 @@ async fn lists_upcoming_maintenance_separately(app: Application) -> laravel::Res
     })
     .await?;
     window.monitors().attach(&monitor).await?;
+
+    app.get("/status/acme")
+        .await
+        .assert_ok()
+        .assert_see("Maintenance window")
+        .assert_dont_see("Cluster upgrade")
+        .assert_dont_see("Brief failover window.");
+
+    laravel::model::update!(page {
+        show_maintenance_details: true
+    })
+    .await?;
 
     app.get("/status/acme")
         .await
@@ -270,7 +303,7 @@ async fn lists_upcoming_maintenance_separately(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn monitors_under_maintenance_are_not_outages(app: Application) -> laravel::Result<()> {
-    let page = page("Acme Status", "acme").await?;
+    let mut page = page("Acme Status", "acme").await?;
     let monitor = monitor("Payments API", MonitorStatus::Down, &["core"]).await?;
     list(&page, &monitor, Some("API")).await?;
     create!(MaintenanceWindow {
@@ -278,6 +311,18 @@ async fn monitors_under_maintenance_are_not_outages(app: Application) -> laravel
         message: "All checks paused.",
         starts_at: laravel::now().timestamp() - hours(1),
         applies_to_all: true,
+    })
+    .await?;
+
+    app.get("/status/acme")
+        .await
+        .assert_ok()
+        .assert_see("Maintenance window")
+        .assert_dont_see("Site-wide maintenance")
+        .assert_dont_see("All checks paused.");
+
+    laravel::model::update!(page {
+        show_maintenance_details: true
     })
     .await?;
 
@@ -595,6 +640,36 @@ async fn renders_times_for_the_browser_to_localize(app: Application) -> laravel:
     ] {
         assert!(incident.contains(expected), "missing {expected:?}");
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn password_attempts_are_limited(app: Application) -> laravel::Result<()> {
+    create!(StatusPage {
+        name: "Private Status",
+        slug: "private",
+        custom_domain: "status.acme.test",
+        published: true,
+        password: "secret",
+    })
+    .await?;
+
+    for _ in 0..10 {
+        app.post("/status/private/unlock")
+            .form([("password", "nope")])
+            .await
+            .assert_unprocessable();
+    }
+
+    app.post("/status/private/unlock")
+        .form([("password", "secret")])
+        .await
+        .assert_status(429);
+    app.post("http://status.acme.test/unlock")
+        .form([("password", "secret")])
+        .await
+        .assert_status(429);
 
     Ok(())
 }

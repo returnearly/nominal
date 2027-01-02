@@ -26,3 +26,13 @@ pub async fn default_probe() -> laravel::Result<()> {
 
     Ok(())
 }
+
+/// Seeds the default probe on a fresh install, leaving setups that replaced it alone.
+#[seeder]
+pub async fn first_probe() -> laravel::Result<()> {
+    if Probe::query().exists().await? {
+        return Ok(());
+    }
+
+    default_probe().await
+}

@@ -232,3 +232,32 @@ fn matches_patterns_in_bodies_longer_than_4096_bytes() {
     assert!(!evaluate("[BODY] == pat(*goodbye*)", &context));
     assert!(evaluate("[BODY] != pat(*goodbye*)", &context));
 }
+
+#[test]
+fn validation_accepts_every_expression_that_can_run() {
+    for expression in [
+        "[STATUS] == 200",
+        "[STATUS] == any(200, 204)",
+        "[BODY] == pat(*ok*)",
+        "has([BODY].errors) == false",
+        "len([BODY].items) > 0",
+        "[BODY][0].id == 1",
+        "[CERTIFICATE_EXPIRATION] > 48h",
+        "[RESPONSE_TIME] < [STATUS]",
+    ] {
+        assert!(ConditionEvaluator::validate(expression).is_ok(), "{expression}");
+    }
+
+    for expression in [
+        "",
+        "nonsense",
+        "[STATUS] ==",
+        "[NOPE] == 1",
+        "[BODY]status == ok",
+        "has([BODY]status) == true",
+        "[BODY].a > pat(x)",
+        "[STATUS] < any(1, 2)",
+    ] {
+        assert!(ConditionEvaluator::validate(expression).is_err(), "{expression}");
+    }
+}

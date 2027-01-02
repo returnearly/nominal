@@ -785,3 +785,114 @@ async fn long_timeouts_read_back_as_written(app: Application) -> laravel::Result
 
     Ok(())
 }
+
+#[laravel::test]
+async fn alert_policies_and_check_options(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let token = token().await?;
+    let create = "mutation ($input: CreateMonitorInput!) { createMonitor(input: $input) { id heartbeat_grace_seconds starttls request_body_encoding } }";
+
+    let response = graphql(
+        &app,
+        &token,
+        create,
+        json!({ "input": { "name": "Job", "type": "Heartbeat", "target": "job", "heartbeatGraceSeconds": 300 } }),
+    )
+    .await;
+    let job = response["data"]["createMonitor"].clone();
+    assert_eq!(job["heartbeat_grace_seconds"], 300, "{response}");
+    assert_eq!(job["starttls"], "Auto");
+
+    let response = graphql(
+        &app,
+        &token,
+        create,
+        json!({ "input": { "name": "Mail", "type": "Tls", "target": "mail.test:2525", "starttls": "Smtp" } }),
+    )
+    .await;
+    assert_eq!(response["data"]["createMonitor"]["starttls"], "Smtp", "{response}");
+
+    let udp = |body: &str, condition: &str| {
+        json!({ "input": {
+            "name": "UDP", "type": "Udp", "target": "udp://host.test:9",
+            "requestBody": body, "requestBodyEncoding": "Hex", "conditions": [condition],
+        } })
+    };
+    let response = graphql(&app, &token, create, udp("00ff", "[CONNECTED] == true")).await;
+    assert_eq!(
+        response["data"]["createMonitor"]["request_body_encoding"], "Hex",
+        "{response}"
+    );
+    for (body, condition) in [
+        ("zz", "[CONNECTED] == true"),
+        ("00", "[NOPE] == 1"),
+        ("00", "[BODY]x == 1"),
+    ] {
+        let response = graphql(&app, &token, create, udp(body, condition)).await;
+        assert_eq!(
+            response["errors"][0]["extensions"]["category"], "validation",
+            "{response}"
+        );
+    }
+
+    let channel = create!(NotificationChannel {
+        name: "Ops",
+        channel_type: NotificationChannelType::Webhook,
+        config: r#"{"url":"https://hooks.example.test/in"}"#,
+    })
+    .await?;
+    let ids = json!({ "m": job["id"], "c": channel.id.to_string() });
+    let response = graphql(
+        &app,
+        &token,
+        "mutation ($m: ID!, $c: ID!) { syncMonitorChannels(monitorId: $m, channelIds: [$c]) { alertPolicies { channel { name } failure_threshold success_threshold send_on_resolved reminder_interval_seconds triggered } } }",
+        ids.clone(),
+    )
+    .await;
+    assert_eq!(
+        response["data"]["syncMonitorChannels"]["alertPolicies"],
+        json!([{ "channel": { "name": "Ops" }, "failure_threshold": 1, "success_threshold": 1, "send_on_resolved": true, "reminder_interval_seconds": null, "triggered": false }]),
+        "{response}"
+    );
+
+    let update = "mutation ($m: ID!, $c: ID!, $input: UpdateAlertPolicyInput!) { updateAlertPolicy(monitorId: $m, channelId: $c, input: $input) { failure_threshold send_on_resolved reminder_interval_seconds } }";
+    let with = |input: serde_json::Value| json!({ "m": ids["m"], "c": ids["c"], "input": input });
+    let response = graphql(
+        &app,
+        &token,
+        update,
+        with(json!({ "failureThreshold": 4, "sendOnResolved": false, "reminderIntervalSeconds": 900 })),
+    )
+    .await;
+    assert_eq!(
+        response["data"]["updateAlertPolicy"],
+        json!({ "failure_threshold": 4, "send_on_resolved": false, "reminder_interval_seconds": 900 }),
+        "{response}"
+    );
+    let response = graphql(&app, &token, update, with(json!({ "reminderIntervalSeconds": null }))).await;
+    assert_eq!(
+        response["data"]["updateAlertPolicy"],
+        json!({ "failure_threshold": 4, "send_on_resolved": false, "reminder_interval_seconds": null }),
+        "{response}"
+    );
+    let response = graphql(&app, &token, update, with(json!({ "successThreshold": 0 }))).await;
+    assert_eq!(
+        response["errors"][0]["extensions"]["category"], "validation",
+        "{response}"
+    );
+
+    let response = graphql(
+        &app,
+        &token,
+        r#"mutation { createStatusPage(input: { name: "S", slug: "s", showTags: true, showCheckDetails: true }) { show_tags show_check_details show_maintenance_details } }"#,
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        response["data"]["createStatusPage"],
+        json!({ "show_tags": true, "show_check_details": true, "show_maintenance_details": false }),
+        "{response}"
+    );
+
+    Ok(())
+}

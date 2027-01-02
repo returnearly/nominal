@@ -1,29 +1,62 @@
 import { Link } from '@inertiajs/react';
-import { Fragment, useState } from 'react';
+import { Fragment, type PointerEvent, useState } from 'react';
 
 import { Badge, type Column, Empty, Heading, StatusBadge } from '@/components/ui';
 import { ago, dateTime, latency, uptime } from '@/lib/format';
-import type { CheckRow, MonitorCard as Card, Point, Sorting } from '@/types';
+import type { CheckRow, MonitorCard as Card, Point, RecentCheck, Sorting } from '@/types';
 
-export function Heartbeat({ checks, tall }: { checks: Point[]; tall?: boolean }) {
+export function Heartbeat({ checks, tall }: { checks: RecentCheck[]; tall?: boolean }) {
+    const [hover, setHover] = useState<number | null>(null);
     const bars = checks.slice(-40);
+    const padding = 40 - bars.length;
     const peak = Math.max(1, ...bars.map((check) => check.latency_ms ?? 0));
+    const active = hover != null ? bars[hover] : undefined;
+    const at = hover != null ? ((padding + hover + 0.5) / 40) * 100 : 0;
+
+    const track = (event: PointerEvent<HTMLDivElement>) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        const index = Math.floor(((event.clientX - box.left) / box.width) * 40) - padding;
+        setHover(index >= 0 && index < bars.length ? index : null);
+    };
 
     return (
-        <div className={`flex items-end gap-0.5 ${tall ? 'h-12' : 'h-8'}`} role="img" aria-label="Recent checks">
-            {Array.from({ length: 40 - bars.length }, (_, index) => (
+        <div
+            className={`relative flex items-end gap-0.5 ${tall ? 'h-12' : 'h-8'}`}
+            role="img"
+            aria-label="Recent checks"
+            onPointerMove={track}
+            onPointerDown={track}
+            onPointerLeave={() => setHover(null)}
+        >
+            {Array.from({ length: padding }, (_, index) => (
                 <span key={`empty-${index}`} className="h-1/4 flex-1 rounded-xs bg-white/8" />
             ))}
             {bars.map((check, index) => (
                 <span
                     key={index}
-                    title={`${dateTime(check.checked_at, true)} · ${check.success ? 'Passed' : 'Failed'} · ${latency(check.latency_ms)}`}
-                    className={`flex-1 rounded-xs ${check.success ? 'bg-nm-celadon/75' : 'bg-nm-down'}`}
+                    className={`flex-1 rounded-xs ${check.success ? 'bg-nm-celadon/75' : 'bg-nm-down'} ${index === hover ? 'ring-1 ring-white/70' : ''}`}
                     style={{
                         height: `${check.success && check.latency_ms != null ? 25 + (check.latency_ms / peak) * 75 : 100}%`,
                     }}
                 />
             ))}
+            {active && (
+                <div
+                    role="tooltip"
+                    className="pointer-events-none absolute bottom-full z-30 mb-2 flex w-64 max-w-[80vw] flex-col gap-1 rounded-lg border border-nm-celadon/30 bg-nm-void px-3 py-2 text-xs shadow-xl"
+                    style={{ left: `${at}%`, transform: `translateX(-${at}%)` }}
+                >
+                    <div className="flex justify-between gap-3">
+                        <span className={`font-medium ${active.success ? 'text-nm-celadon' : 'text-[#ff8f8c]'}`}>
+                            {active.success ? 'Passed' : 'Failed'}
+                        </span>
+                        <span className="font-mono">{latency(active.latency_ms)}</span>
+                    </div>
+                    <span className="nm-muted">{dateTime(active.checked_at, true)}</span>
+                    {active.probe && <span className="nm-muted">Probe: {active.probe}</span>}
+                    {active.message && <span className="break-words">{active.message}</span>}
+                </div>
+            )}
         </div>
     );
 }

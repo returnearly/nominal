@@ -10,7 +10,9 @@ pub fn routes(route: &mut Router) {
     route
         .post("/graphql", graphql::store)
         .middleware(Authenticate::via::<SanctumTokens>().optional());
-    route.get("/metrics", metrics::show);
+    route
+        .get("/metrics", metrics::show)
+        .middleware(Authenticate::via::<SanctumTokens>().optional());
 
     route.prefix("/embed/badges/{monitor}").group(|route| {
         route.get("/status.svg", badges::status_svg);

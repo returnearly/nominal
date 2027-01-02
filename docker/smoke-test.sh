@@ -10,6 +10,7 @@ cleanup() {
         docker compose ps -a
         docker compose logs --no-color --tail=80 migrate app worker scheduler reverb
     fi
+    docker rm -f nominal-quick-start >/dev/null 2>&1 || true
     docker compose down -v --remove-orphans
     exit "$status"
 }
@@ -49,5 +50,26 @@ docker compose exec -T app php artisan queue:work --queue=checks.local,default -
 docker compose exec -T app healthcheck-octane </dev/null
 docker compose exec -T -e DATABASE_URL= -e DB_CONNECTION=sqlite -e DB_DATABASE=/var/www/html/database/database.sqlite \
     -e LOG_CHANNEL=stack -e LOG_STACK=single,stderr app php artisan db:table probes --json --no-interaction </dev/null
+
+# The image's default command prepares an empty database by itself.
+docker run -d --name nominal-quick-start -e APP_KEY="base64:$(head -c 32 /dev/urandom | base64)" \
+    -e DB_CONNECTION=sqlite -e DB_DATABASE=/app/database/quick.sqlite -e CACHE_STORE=database \
+    -e QUEUE_CONNECTION=database -e BROADCAST_CONNECTION=log -e INTERFACE_AUTH=none \
+    "${NOMINAL_IMAGE:-returnearly/nominal:local}" >/dev/null
+i=0
+until docker exec nominal-quick-start healthcheck-octane 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -gt 30 ]; then
+        docker logs nominal-quick-start
+        echo "The default command did not start the app." >&2
+        exit 1
+    fi
+    sleep 2
+done
+docker exec nominal-quick-start nominal nominal:ready --no-interaction
+docker exec nominal-quick-start curl -fsSL -o /dev/null http://127.0.0.1:8080/admin/monitors
+token="$(docker exec nominal-quick-start nominal nominal:token operator@nominal.local | tr -d '\r')"
+docker exec nominal-quick-start curl -fsS http://127.0.0.1:8080/graphql -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' -d '{"query":"{ probes { slug } }"}' | grep -q '"slug":"local"'
 
 echo "Compose smoke test passed."

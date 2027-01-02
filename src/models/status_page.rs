@@ -27,6 +27,12 @@ pub struct StatusPage {
     pub published: bool,
     #[default]
     pub show_targets: bool,
+    #[default]
+    pub show_check_details: bool,
+    #[default]
+    pub show_tags: bool,
+    #[default]
+    pub show_maintenance_details: bool,
     #[serde(skip)]
     pub password: Option<PasswordHash>,
     #[default]

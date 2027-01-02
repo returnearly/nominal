@@ -20,3 +20,15 @@ async fn default_probe_seeder_is_idempotent(_app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+#[laravel::test]
+async fn first_probe_seeder_leaves_existing_probes_alone(_app: Application) -> laravel::Result<()> {
+    seeders::first_probe().await?;
+    let mut probe = Probe::query().first_or_fail().await?;
+    laravel::model::update!(probe { slug: "east" }).await?;
+
+    seeders::first_probe().await?;
+    assert_eq!(Probe::query().pluck(Probe::slug).await?, ["east"]);
+
+    Ok(())
+}

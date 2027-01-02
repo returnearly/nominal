@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::channels::{ChannelMail, MailContent, PagerDuty, WebPush, WebPushPayload, Webhook};
 use super::pager_duty::PagerDutyEvent;
-use crate::checking::ProbeResult;
+use crate::checking::{ProbeResult, redact_credentials};
 use crate::enums::{AlertKind, NotificationChannelType};
 use crate::models::{Monitor, NotificationChannel};
 
@@ -97,7 +97,7 @@ impl MonitorAlert {
             "{} ({} → {}){detail}{runbook}",
             self.headline(),
             self.monitor.name,
-            self.monitor.target
+            self.monitor.public_target()
         )
     }
 
@@ -105,7 +105,7 @@ impl MonitorAlert {
         let mut lines = vec![
             self.headline(),
             format!("Monitor: {}", self.monitor.name),
-            format!("Target: {}", self.monitor.target),
+            format!("Target: {}", self.monitor.public_target()),
             format!("Status: {}", self.monitor.status.as_str()),
         ];
 
@@ -141,7 +141,7 @@ impl MonitorAlert {
                 "description": self.monitor.description,
                 "tags": self.monitor.tag_list(),
                 "type": self.monitor.monitor_type.as_str(),
-                "target": self.monitor.target,
+                "target": self.monitor.public_target(),
                 "status": self.monitor.status.as_str(),
             },
             "result": {
@@ -149,7 +149,7 @@ impl MonitorAlert {
                 "latency_ms": self.result.latency_ms,
                 "http_status": self.result.http_status,
                 "ip": self.result.resolved_ip,
-                "message": self.result.message,
+                "message": self.result.message.as_deref().map(redact_credentials),
             },
         });
 
@@ -199,7 +199,7 @@ impl MonitorAlert {
             action: if recovered { "resolve" } else { "trigger" }.into(),
             dedup_key: self.monitor.id.to_string(),
             summary,
-            source: PagerDutyEvent::affected_system(&self.monitor.display_target()),
+            source: PagerDutyEvent::affected_system(&self.monitor.public_target()),
             severity: if recovered { "info" } else { "error" }.into(),
             component: Some(self.monitor.name.clone()),
             group: (!tags.is_empty()).then(|| tags.join(", ")),
@@ -213,8 +213,12 @@ impl MonitorAlert {
         laravel::url::to(&format!("/admin/monitors/{}", self.monitor.id))
     }
 
-    fn message(&self) -> Option<&str> {
-        self.result.message.as_deref().filter(|message| !message.is_empty())
+    fn message(&self) -> Option<String> {
+        self.result
+            .message
+            .as_deref()
+            .filter(|message| !message.is_empty())
+            .map(redact_credentials)
     }
 
     fn description(&self) -> Option<&str> {

@@ -18,7 +18,7 @@ import {
 } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { useResourceForm } from '@/lib/form';
-import { date, dateTime, duration, uptime } from '@/lib/format';
+import { date, dateTime, duration, offline, uptime } from '@/lib/format';
 import type { ListFilters, CheckRow, Choice, MonitorCard, Paginated, Point, Uptime } from '@/types';
 
 type Detail = MonitorCard & {
@@ -27,6 +27,8 @@ type Detail = MonitorCard & {
     retention_days: number;
     follow_redirects: boolean;
     verify_tls: boolean;
+    starttls: string | null;
+    heartbeat_grace_seconds: number;
     dns_query: string | null;
     next_check_at: string | null;
     last_status_changed_at: string | null;
@@ -42,12 +44,12 @@ type Detail = MonitorCard & {
     direct_maintenance: boolean;
 };
 
-const WINDOWS: [keyof Uptime, string][] = [
-    ['one_hour', '1 hour'],
-    ['twenty_four_hours', '24 hours'],
-    ['seven_days', '7 days'],
-    ['thirty_days', '30 days'],
-    ['ninety_days', '90 days'],
+const WINDOWS: [keyof Uptime, string, number][] = [
+    ['one_hour', '1 hour', 1],
+    ['twenty_four_hours', '24 hours', 24],
+    ['seven_days', '7 days', 7 * 24],
+    ['thirty_days', '30 days', 30 * 24],
+    ['ninety_days', '90 days', 90 * 24],
 ];
 
 function StartMaintenance({ base }: { base: string }) {
@@ -113,6 +115,9 @@ export default function Show({
     ];
     if (heartbeat) {
         facts.push(['Last heartbeat', <Time key="h" value={monitor.last_heartbeat_at} />]);
+        if (monitor.heartbeat_grace_seconds > 0) {
+            facts.push(['Grace period', duration(monitor.heartbeat_grace_seconds)]);
+        }
     } else {
         facts.push(['Timeout', duration(monitor.timeout_seconds)]);
         facts.push(['Probes', monitor.probes.join(', ') || 'None']);
@@ -120,6 +125,9 @@ export default function Show({
     if (http) {
         facts.push(['Method', monitor.method ?? 'GET']);
         facts.push(['Follow redirects', monitor.follow_redirects ? 'Yes' : 'No']);
+    }
+    if (monitor.starttls) {
+        facts.push(['STARTTLS', monitor.starttls]);
     }
     if (monitor.dns_query) {
         facts.push(['DNS query', monitor.dns_query]);
@@ -185,12 +193,18 @@ export default function Show({
             {monitor.description && <p className="max-w-3xl text-sm whitespace-pre-line">{monitor.description}</p>}
 
             <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                {WINDOWS.map(([key, label]) => (
-                    <div key={key} className="nm-panel px-4 py-3">
-                        <dt className="nm-muted text-sm">{label}</dt>
-                        <dd className="mt-1 font-mono text-xl">{uptime(monitor.uptime[key])}</dd>
-                    </div>
-                ))}
+                {WINDOWS.map(([key, label, hours]) => {
+                    const value = monitor.uptime[key];
+                    return (
+                        <div key={key} className="nm-panel px-4 py-3">
+                            <dt className="nm-muted text-sm">{label}</dt>
+                            <dd className="mt-1 font-mono text-xl">{uptime(value)}</dd>
+                            {value != null && (
+                                <dd className="nm-muted mt-0.5 font-mono text-xs">[{offline(value, hours)}] offline</dd>
+                            )}
+                        </div>
+                    );
+                })}
             </dl>
 
             <div className="grid items-start gap-6 lg:grid-cols-3">

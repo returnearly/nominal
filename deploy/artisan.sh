@@ -28,14 +28,16 @@ case "$command" in
                 --port=*) export SERVER_PORT="${arg#*=}" ;;
             esac
         done
-        # The PHP image migrated on start when this was on.
-        if [ "${AUTORUN_ENABLED:-false}" = "true" ]; then
+        # Migrate and seed the default probe before serving, unless AUTORUN_ENABLED=false.
+        if [ "${AUTORUN_ENABLED:-true}" = "true" ]; then
             if [ -z "${DATABASE_URL:-}${DB_URL:-}" ] && [ "${DB_CONNECTION:-}" = "sqlite" ]; then
                 touch "${DB_DATABASE:-database/database.sqlite}"
             fi
+            . "${APP_BASE_PATH:-/app}/deploy/railway/wait-for-database.sh"
+            wait_for_database
             nominal migrate --force --no-interaction
-            if [ "${AUTORUN_LARAVEL_MIGRATION_SEED:-false}" = "true" ]; then
-                nominal db:seed default_probe --force --no-interaction
+            if [ "${AUTORUN_LARAVEL_MIGRATION_SEED:-true}" = "true" ]; then
+                nominal db:seed first_probe --force --no-interaction
             fi
         fi
         exec nominal

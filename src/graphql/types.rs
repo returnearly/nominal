@@ -2,9 +2,9 @@ use async_graphql::{Context, ID, Object, Result, SimpleObject};
 use laravel::str::Uuid;
 
 use super::enums::{
-    AggregateGranularity, DnsQueryType, HttpMethod, IncidentImpact, IncidentStatus, IpFamily, MonitorStatus,
-    MonitorType, NotificationChannelType, ScheduledReportCadence, ScheduledReportScope, ScheduledReportType,
-    StatusPageHealth, StatusPageTheme,
+    AggregateGranularity, BodyEncoding, DnsQueryType, HttpMethod, IncidentImpact, IncidentStatus, IpFamily,
+    MonitorStatus, MonitorType, NotificationChannelType, ScheduledReportCadence, ScheduledReportScope,
+    ScheduledReportType, StartTls, StatusPageHealth, StatusPageTheme,
 };
 use super::scalars::{DateTime, date};
 use super::{id, loaders};
@@ -232,6 +232,18 @@ impl Monitor {
         self.0.request_body.as_deref()
     }
 
+    async fn request_body_encoding(&self) -> BodyEncoding {
+        self.0.request_body_encoding.into()
+    }
+
+    async fn heartbeat_grace_seconds(&self) -> i32 {
+        self.0.heartbeat_grace_seconds
+    }
+
+    async fn starttls(&self) -> StartTls {
+        self.0.starttls.into()
+    }
+
     async fn dns_query_name(&self) -> Option<&str> {
         self.0.dns_query_name.as_deref()
     }
@@ -393,6 +405,15 @@ impl Monitor {
             .collect())
     }
 
+    #[graphql(name = "alertPolicies")]
+    async fn alert_policies(&self, ctx: &Context<'_>) -> Result<Vec<AlertPolicy>> {
+        Ok(loaders::alert_policies(ctx, self.0.id)
+            .await?
+            .into_iter()
+            .map(|(channel, policy)| AlertPolicy(channel, policy))
+            .collect())
+    }
+
     async fn checks(&self, ctx: &Context<'_>) -> Result<Vec<CheckResult>> {
         Ok(loaders::checks(ctx, self.0.id)
             .await?
@@ -412,6 +433,36 @@ impl Monitor {
     #[graphql(name = "activeMaintenanceWindow")]
     async fn active_maintenance_window(&self, ctx: &Context<'_>) -> Result<Option<MaintenanceWindow>> {
         Ok(loaders::active_window(ctx, self.0.id).await?.map(MaintenanceWindow))
+    }
+}
+
+/// When one notification channel hears about one monitor.
+pub struct AlertPolicy(pub models::NotificationChannel, pub models::MonitorNotificationChannel);
+
+#[Object(rename_fields = "snake_case")]
+impl AlertPolicy {
+    async fn channel(&self) -> NotificationChannel {
+        NotificationChannel(self.0.clone())
+    }
+
+    async fn failure_threshold(&self) -> i32 {
+        self.1.failure_threshold
+    }
+
+    async fn success_threshold(&self) -> i32 {
+        self.1.success_threshold
+    }
+
+    async fn send_on_resolved(&self) -> bool {
+        self.1.send_on_resolved
+    }
+
+    async fn reminder_interval_seconds(&self) -> Option<i32> {
+        self.1.reminder_interval_seconds
+    }
+
+    async fn triggered(&self) -> bool {
+        self.1.triggered
     }
 }
 
@@ -900,6 +951,18 @@ impl StatusPage {
 
     async fn show_targets(&self) -> bool {
         self.0.show_targets
+    }
+
+    async fn show_check_details(&self) -> bool {
+        self.0.show_check_details
+    }
+
+    async fn show_tags(&self) -> bool {
+        self.0.show_tags
+    }
+
+    async fn show_maintenance_details(&self) -> bool {
+        self.0.show_maintenance_details
     }
 
     #[graphql(name = "passwordProtected")]

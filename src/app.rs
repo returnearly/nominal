@@ -34,7 +34,14 @@ pub fn configure() -> ApplicationBuilder {
                 errors.capture_backtraces(true).report_all(crate::reporting::report);
             }
         })
-        .booted(|app| async move { app.resolve::<crate::reporting::Reporter>().await.map(drop) })
+        .booted(|app| async move {
+            let bundle = app.config().section::<crate::config::Nominal>().ca_bundle.clone();
+            if let Some(path) = bundle.as_deref().map(str::trim).filter(|path| !path.is_empty()) {
+                crate::checking::trust_ca_bundle(path).map_err(|error| laravel::Error::msg(error.to_string()))?;
+            }
+
+            app.resolve::<crate::reporting::Reporter>().await.map(drop)
+        })
         .with_services(|app| {
             app.singleton(|app| async move { Ok(crate::reporting::start(app.config().section::<Sentry>())) });
 

@@ -113,7 +113,7 @@ async fn inspect(connection: &mut Connection, command: Option<&str>) -> Result<P
     }
 
     let pong = send(connection, &["PING"]).await?;
-    let info = send(connection, &["INFO", "server"]).await?;
+    let info = send(connection, &["INFO"]).await?;
     let info = RedisProtocol::parse_info(info.as_str().unwrap_or_default());
     let dbsize = send(connection, &["DBSIZE"]).await?;
 

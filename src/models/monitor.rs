@@ -6,8 +6,10 @@ use laravel::model::{BelongsToMany, HasMany, model, update};
 use laravel::str::Uuid;
 use laravel::time::{SignedDuration, Timestamp};
 
-use crate::checking::DatabaseUrl;
-use crate::enums::{DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType};
+use crate::checking::{DatabaseUrl, redact_credentials, redact_unparsed};
+use crate::enums::{
+    BodyEncoding, DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType, StartTls,
+};
 use crate::models::{
     CheckAggregate, CheckResult, Incident, MaintenanceWindow, MonitorCondition, MonitorNotificationChannel,
     NotificationChannel, Probe, ScheduledReport, StatusPage, StatusPageMonitor,
@@ -37,6 +39,8 @@ pub struct Monitor {
     #[serde(skip)]
     pub request_headers: Option<Encrypted<String>>,
     pub request_body: Option<String>,
+    #[default]
+    pub request_body_encoding: BodyEncoding,
     pub dns_query_name: Option<String>,
     pub dns_query_type: Option<DnsQueryType>,
     pub heartbeat_token: Option<String>,
@@ -44,9 +48,13 @@ pub struct Monitor {
     #[default]
     pub heartbeat_slug_enabled: bool,
     #[default]
+    pub heartbeat_grace_seconds: i32,
+    #[default]
     pub follow_redirects: bool,
     #[default]
     pub verify_tls: bool,
+    #[default]
+    pub starttls: StartTls,
     #[serde(skip)]
     pub proxy_url: Option<Encrypted<String>>,
     #[default]
@@ -112,7 +120,9 @@ impl Monitor {
 
     pub async fn soft_delete(&mut self) -> laravel::Result<()> {
         update!(self {
-            deleted_at: laravel::now()
+            deleted_at: laravel::now(),
+            heartbeat_slug: None::<String>,
+            heartbeat_slug_enabled: false,
         })
         .await?;
 
@@ -252,23 +262,48 @@ impl Monitor {
         )
     }
 
+    /// How long a heartbeat may take to arrive: its interval plus its grace period.
+    pub fn heartbeat_window_seconds(&self) -> i64 {
+        i64::from(self.interval_seconds) + i64::from(self.heartbeat_grace_seconds.max(0))
+    }
+
     pub fn next_check_after(&self, from: Timestamp) -> Timestamp {
-        from + SignedDuration::from_secs(i64::from(self.interval_seconds))
+        let seconds = if self.monitor_type.is_heartbeat() {
+            self.heartbeat_window_seconds()
+        } else {
+            i64::from(self.interval_seconds)
+        };
+
+        from + SignedDuration::from_secs(seconds)
     }
 
     pub fn heartbeat_is_running(&self) -> bool {
-        let cutoff = laravel::now().timestamp() - SignedDuration::from_secs(i64::from(self.interval_seconds));
+        let cutoff = laravel::now().timestamp() - SignedDuration::from_secs(self.heartbeat_window_seconds());
 
         self.heartbeat_started_at.is_some_and(|started| started > cutoff)
     }
 
-    /// The target with any database password redacted, for places that show it outside the admin.
+    /// The target without credentials, for places that show it outside the edit form.
     pub fn display_target(&self) -> String {
-        if !self.monitor_type.uses_database_url() {
-            return self.target.clone();
+        if self.monitor_type.uses_database_url() {
+            return match DatabaseUrl::parse(&self.target, self.monitor_type) {
+                Ok(url) => redact_credentials(&url.redacted()),
+                Err(_) => redact_unparsed(&self.target),
+            };
         }
 
-        DatabaseUrl::parse(&self.target, self.monitor_type).map_or_else(|_| self.target.clone(), |url| url.redacted())
+        redact_credentials(&self.target)
+    }
+
+    /// [`display_target`](Self::display_target) for alerts and public pages, which also hides
+    /// the secret heartbeat token.
+    pub fn public_target(&self) -> String {
+        let target = self.display_target();
+
+        match self.heartbeat_token.as_deref().filter(|token| !token.is_empty()) {
+            Some(token) => target.replace(token, "***"),
+            None => target,
+        }
     }
 
     pub async fn active_maintenance_window(&self) -> laravel::Result<Option<MaintenanceWindow>> {

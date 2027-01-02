@@ -25,6 +25,9 @@ type Page = {
     theme: string;
     published: boolean;
     show_targets: boolean;
+    show_check_details: boolean;
+    show_tags: boolean;
+    show_maintenance_details: boolean;
     password_protected: boolean;
     refresh_seconds: number | string;
     listings: Listing[];
@@ -108,6 +111,21 @@ export default function Form({
                             label="Show monitor targets"
                             hint="Off by default so internal URLs stay private."
                             {...bind('show_targets')}
+                        />
+                        <Toggle
+                            label="Show check details"
+                            hint="Adds error messages, probe names, and conditions to check tooltips."
+                            {...bind('show_check_details')}
+                        />
+                        <Toggle
+                            label="Show monitor tags"
+                            hint="Lists each monitor's tags and groups monitors by their first tag."
+                            {...bind('show_tags')}
+                        />
+                        <Toggle
+                            label="Show maintenance details"
+                            hint="Shows the title and message of maintenance windows. Otherwise only their times appear."
+                            {...bind('show_maintenance_details')}
                         />
                         <Input
                             required

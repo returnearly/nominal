@@ -4,9 +4,10 @@ use std::time::Duration;
 use app::actions::{CheckMonitor, CheckTransports};
 use app::checking::{
     DatabaseTransport, DatabaseUrl, DnsOutcome, DnsTransport, DomainExpirationReader, ProbeResult, ProxyConfig,
-    SocketOutcome, TcpTransport, TlsCertificateReader, TlsTransport, WebSocketRequest, WebSocketTransport,
+    SocketOutcome, TcpTransport, TlsCertificateReader, TlsTransport, UdpTransport, WebSocketRequest,
+    WebSocketTransport,
 };
-use app::enums::{DnsQueryType, HttpMethod, IpFamily, MonitorType};
+use app::enums::{BodyEncoding, DnsQueryType, HttpMethod, IpFamily, MonitorType, StartTls};
 use app::models::{Monitor, MonitorCondition};
 use async_trait::async_trait;
 use laravel::model::create;
@@ -77,6 +78,43 @@ impl TlsTransport for Fakes {
     ) -> SocketOutcome {
         self.record(format!("tls {host} {port} {verify_tls} {proxy_url:?}"));
         self.outcome().with_certificate_expiry(self.certificate_expires_at)
+    }
+
+    async fn connect_with_starttls(
+        &self,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+        family: IpFamily,
+        verify_tls: bool,
+        body: Option<&str>,
+        proxy_url: Option<&str>,
+        starttls: StartTls,
+    ) -> SocketOutcome {
+        if starttls != StartTls::None {
+            self.record(format!("starttls {}", starttls.as_str()));
+        }
+        TlsTransport::connect(self, host, port, timeout, family, verify_tls, body, proxy_url).await
+    }
+}
+
+#[async_trait]
+impl UdpTransport for Fakes {
+    async fn connect(
+        &self,
+        host: &str,
+        port: u16,
+        _timeout: Duration,
+        _family: IpFamily,
+        body: Option<&[u8]>,
+        encoding: BodyEncoding,
+    ) -> SocketOutcome {
+        self.record(format!(
+            "udp {host} {port} {:?} {}",
+            body.map(hex::encode),
+            encoding.as_str()
+        ));
+        self.outcome()
     }
 }
 
@@ -151,6 +189,7 @@ fn checker(fakes: &Arc<Fakes>) -> CheckMonitor {
     CheckMonitor::new(CheckTransports {
         tcp: fakes.clone(),
         tls: fakes.clone(),
+        udp: fakes.clone(),
         web_socket: fakes.clone(),
         dns: fakes.clone(),
         mysql: fakes.clone(),
@@ -591,6 +630,88 @@ async fn judges_heartbeats_from_received_pings(_app: Application) {
     assert!(running.latency_ms.is_some_and(|ms| ms >= 5000));
     assert!(!hung.success);
     assert_eq!(hung.message.as_deref(), Some("Heartbeat started but not finished"));
+
+    monitor.heartbeat_grace_seconds = 120;
+    assert!(checker.probe(&monitor, &[]).await.success);
+    monitor.heartbeat_started_at = None;
+    monitor.last_heartbeat_at = Some(in_seconds(-120));
+    assert!(checker.probe(&monitor, &[]).await.success);
+    monitor.last_heartbeat_at = Some(in_seconds(-200));
+    assert!(!checker.probe(&monitor, &[]).await.success);
+}
+
+#[laravel::test]
+async fn decodes_json_replies_from_socket_checks(_app: Application) {
+    for (kind, target) in [
+        (MonitorType::Tcp, "tcp://example.com:9000"),
+        (MonitorType::Tls, "tls://example.com:9000"),
+        (MonitorType::Udp, "udp://example.com:9000"),
+        (MonitorType::WebSocket, "wss://example.com"),
+    ] {
+        let fakes = Fakes {
+            socket: Some(SocketOutcome::ok(
+                4,
+                None,
+                Some(r#"{"status":"ok","items":[1,2]}"#.into()),
+            )),
+            ..Fakes::default()
+        };
+        let (result, _) = probe_with(
+            fakes,
+            &monitor(kind, target).await,
+            &[
+                "[BODY].status == ok",
+                "len([BODY].items) == 2",
+                r#"[BODY] == pat(*"status":"ok"*)"#,
+            ],
+        )
+        .await;
+
+        assert!(result.success, "{target}: {:?}", result.message);
+    }
+}
+
+#[laravel::test]
+async fn chooses_starttls_from_the_port_or_the_setting(_app: Application) {
+    let mut monitor = monitor(MonitorType::Tls, "tls://db.example.com:5432").await;
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(
+        fakes.calls(),
+        ["starttls postgres", "tls db.example.com 5432 true None"]
+    );
+
+    monitor.starttls = StartTls::None;
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(fakes.calls(), ["tls db.example.com 5432 true None"]);
+
+    monitor.starttls = StartTls::Smtp;
+    monitor.target = "mail.example.com".into();
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(fakes.calls(), ["starttls smtp", "tls mail.example.com 587 true None"]);
+}
+
+#[laravel::test]
+async fn sends_binary_udp_payloads_and_ntp_requests(_app: Application) {
+    let mut monitor = monitor(MonitorType::Udp, "udp://time.example.com:123").await;
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(
+        fakes.calls(),
+        [format!(r#"udp time.example.com 123 Some("1b{}") hex"#, "00".repeat(47))]
+    );
+
+    monitor.target = "udp://time.example.com:9000".into();
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(fakes.calls(), ["udp time.example.com 9000 None text"]);
+
+    monitor.request_body_encoding = BodyEncoding::Hex;
+    monitor.request_body = Some("0x00 ff".into());
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(fakes.calls(), [r#"udp time.example.com 9000 Some("00ff") hex"#]);
+
+    monitor.request_body_encoding = BodyEncoding::Base64;
+    monitor.request_body = Some("AP8=".into());
+    let (_, fakes) = probe(&monitor, &[]).await;
+    assert_eq!(fakes.calls(), [r#"udp time.example.com 9000 Some("00ff") base64"#]);
 }
 
 #[laravel::test]

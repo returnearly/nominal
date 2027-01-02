@@ -75,6 +75,59 @@ export function Input({
     );
 }
 
+const canMaskWithCss = () => typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
+
+/** A text input whose value stays masked until it is focused or revealed. */
+export function SecretInput({
+    value,
+    onChange,
+    ariaLabel,
+    placeholder,
+}: {
+    value: string;
+    onChange: (value: string) => void;
+    ariaLabel: string;
+    placeholder?: string;
+}) {
+    const [revealed, setRevealed] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const masked = !revealed && !focused;
+    const css = canMaskWithCss();
+
+    return (
+        <div className="flex min-w-0 items-start gap-1">
+            <input
+                type={masked && !css ? 'password' : 'text'}
+                aria-label={ariaLabel}
+                placeholder={placeholder}
+                autoComplete={css ? 'off' : 'new-password'}
+                spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                data-masked={masked}
+                className={`nm-input min-w-0 flex-1 font-mono ${masked ? 'nm-masked' : ''}`}
+                value={value}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onChange={(event) => onChange(event.target.value)}
+            />
+            <button
+                type="button"
+                className="nm-btn nm-btn-ghost"
+                aria-label={`${revealed ? 'Hide' : 'Show'} ${ariaLabel.toLowerCase()}`}
+                aria-pressed={revealed}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                    setFocused(false);
+                    setRevealed(!revealed);
+                }}
+            >
+                {revealed ? 'Hide' : 'Show'}
+            </button>
+        </div>
+    );
+}
+
 export function Textarea({
     label,
     hint,

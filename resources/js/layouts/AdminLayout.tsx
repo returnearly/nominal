@@ -1,6 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
 
+import { useDownFavicon } from '@/lib/favicon';
 import type { Toast } from '@/types';
 
 const NAV = [
@@ -90,6 +91,7 @@ export default function AdminLayout({
     actions,
     back,
     narrow,
+    downCount = 0,
 }: {
     children: ReactNode;
     title: string;
@@ -97,18 +99,24 @@ export default function AdminLayout({
     actions?: ReactNode;
     back?: { href: string; label: string };
     narrow?: boolean;
+    downCount?: number;
 }) {
     const { props, url } = usePage();
     const { auth, nominal } = props;
     const path = url.split('?')[0];
+    useDownFavicon(downCount);
 
     return (
         <div className="min-h-screen text-nm-cream">
-            <Head title={title} />
+            <Head title={downCount > 0 ? `(${downCount} down) ${title}` : title} />
             <header className="sticky top-0 z-40 border-b border-nm-celadon/15 bg-nm-void/90 backdrop-blur">
                 <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
                     <Link href="/admin/monitors" className="flex items-center gap-2 font-semibold tracking-tight">
-                        <img src="/images/logo.svg" alt="" className="size-7" />
+                        <img
+                            src={downCount > 0 ? '/images/logo-down.svg' : '/images/logo.svg'}
+                            alt=""
+                            className="size-7"
+                        />
                         <span>Nominal</span>
                     </Link>
                     <nav

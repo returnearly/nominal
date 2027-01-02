@@ -9,10 +9,14 @@ use crate::http::middleware::{apply_interface_auth, authenticate_subscriber, pre
 pub fn routes(route: &mut Router) {
     route.get("/", status_pages::home);
     route.get("/status/{slug}", status_pages::show_by_slug);
-    route.post("/status/{slug}/unlock", status_pages::unlock_by_slug);
+    route
+        .post("/status/{slug}/unlock", status_pages::unlock_by_slug)
+        .middleware(Throttle::per_minute(10).bucket("status-unlock"));
     route.get("/status/{slug}/incidents/{incident}", status_pages::incident_by_slug);
     route.get("/incidents/{incident}", status_pages::incident_on_domain);
-    route.post("/unlock", status_pages::unlock_on_domain);
+    route
+        .post("/unlock", status_pages::unlock_on_domain)
+        .middleware(Throttle::per_minute(10).bucket("status-unlock"));
 
     route.get("/admin/login", admin::auth::login_form);
     route
@@ -130,6 +134,15 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/users/{user}/edit", admin::users::edit);
             route.put("/settings/users/{user}", admin::users::update);
             route.delete("/settings/users/{user}", admin::users::destroy);
+
+            // Bookmarks from the PHP admin.
+            route.redirect("/settings/general", "/admin/settings");
+            route.redirect("/settings/api-tokens", "/admin/settings");
+            route.redirect("/settings/notification-channels", "/admin/settings/channels");
+            route.redirect(
+                "/settings/notification-channels/{*path}",
+                "/admin/settings/channels/{*path}",
+            );
 
             route.get("/settings", admin::settings::index);
             route.post("/settings/tokens", admin::settings::store_token);

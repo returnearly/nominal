@@ -23,7 +23,8 @@ pub async fn pause_monitor(monitor: &mut Monitor) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Puts a paused monitor back to pending and makes it due right away.
+/// Puts a paused monitor back to pending and makes it due right away, or after one window for
+/// a heartbeat.
 pub async fn resume_monitor(monitor: &mut Monitor) -> laravel::Result<()> {
     if monitor.status != MonitorStatus::Paused {
         return Ok(());
@@ -31,10 +32,16 @@ pub async fn resume_monitor(monitor: &mut Monitor) -> laravel::Result<()> {
 
     let previous = monitor.status;
     let now = laravel::now().timestamp();
+    // A heartbeat gets a full window to ping before it counts as missed.
+    let next_check_at = if monitor.monitor_type.is_heartbeat() {
+        monitor.next_check_after(now)
+    } else {
+        now
+    };
 
     update!(monitor {
         status: MonitorStatus::Pending,
-        next_check_at: now,
+        next_check_at,
         last_status_changed_at: now,
     })
     .await?;

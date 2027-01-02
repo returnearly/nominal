@@ -7,7 +7,9 @@ mod status_page;
 
 pub use check::{AggregateGranularity, ConditionComparator, ConditionPlaceholder, UptimeWindow};
 pub use interface_auth::InterfaceAuth;
-pub use monitor::{DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType};
+pub use monitor::{
+    BodyEncoding, DnsQueryType, HeartbeatSignal, HttpMethod, IpFamily, MonitorStatus, MonitorType, StartTls,
+};
 pub use notification::{AlertKind, NotificationChannelType};
 pub use scheduled_report::{ScheduledReportCadence, ScheduledReportScope, ScheduledReportType};
 pub use status_page::{IncidentImpact, IncidentStatus, StatusPageHealth, StatusPageTheme};
@@ -37,6 +39,8 @@ mod tests {
         assert_round_trips(&MonitorStatus::ALL, |v| v.as_str());
         assert_round_trips(&DnsQueryType::ALL, |v| v.as_str());
         assert_round_trips(&HttpMethod::ALL, |v| v.as_str());
+        assert_round_trips(&StartTls::ALL, |v| v.as_str());
+        assert_round_trips(&BodyEncoding::ALL, |v| v.as_str());
         assert_round_trips(&IpFamily::ALL, |v| v.as_str());
         assert_round_trips(&HeartbeatSignal::ALL, |v| v.as_str());
         assert_round_trips(&AggregateGranularity::ALL, |v| v.as_str());

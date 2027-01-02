@@ -4,7 +4,7 @@ use laravel::validation::InvalidInput;
 use serde_json::{Map, Value};
 
 use crate::actions::model_not_found;
-use crate::enums::NotificationChannelType;
+use crate::enums::{MonitorType, NotificationChannelType};
 use crate::models::{Monitor, MonitorNotificationChannel, NotificationChannel, PushSubscription};
 use crate::notifications::{WebPushVapid, config_errors, normalize_config, typed_input_field};
 
@@ -114,13 +114,15 @@ pub async fn sync_monitor_channels(monitor: &Monitor, channel_ids: &[Uuid]) -> l
             return Err(model_not_found("NotificationChannel", channel_id));
         };
 
+        let (failure_threshold, success_threshold) = default_alert_thresholds(monitor.monitor_type);
+
         monitor
             .notification_channels()
             .attach((
                 &channel,
                 laravel::model::joined!(MonitorNotificationChannel {
-                    failure_threshold: 3,
-                    success_threshold: 2,
+                    failure_threshold,
+                    success_threshold,
                     send_on_resolved: true,
                     triggered: false,
                 }),
@@ -135,6 +137,108 @@ pub async fn sync_monitor_channels(monitor: &Monitor, channel_ids: &[Uuid]) -> l
     }
 
     Ok(())
+}
+
+/// The failure and success thresholds a new link starts with. Each heartbeat result stands for
+/// a whole run, so one is enough.
+pub fn default_alert_thresholds(monitor_type: MonitorType) -> (i32, i32) {
+    if monitor_type.is_heartbeat() { (1, 1) } else { (3, 2) }
+}
+
+pub const MAX_ALERT_THRESHOLD: i32 = 1000;
+pub const MAX_REMINDER_INTERVAL_SECONDS: i32 = 31_536_000;
+
+/// Changes to when one channel hears about one monitor. `None` keeps the current value.
+#[derive(Debug, Clone, Default)]
+pub struct AlertPolicyInput {
+    pub failure_threshold: Option<i32>,
+    pub success_threshold: Option<i32>,
+    pub send_on_resolved: Option<bool>,
+    /// `Some(None)` or zero turns reminders off.
+    pub reminder_interval_seconds: Option<Option<i32>>,
+}
+
+impl AlertPolicyInput {
+    pub fn errors(&self) -> Vec<(&'static str, String)> {
+        let mut errors = Vec::new();
+        let range = 1..=MAX_ALERT_THRESHOLD;
+
+        if self.failure_threshold.is_some_and(|value| !range.contains(&value)) {
+            errors.push((
+                "failureThreshold",
+                format!("The failure threshold must be between 1 and {MAX_ALERT_THRESHOLD}."),
+            ));
+        }
+        if self.success_threshold.is_some_and(|value| !range.contains(&value)) {
+            errors.push((
+                "successThreshold",
+                format!("The success threshold must be between 1 and {MAX_ALERT_THRESHOLD}."),
+            ));
+        }
+        if self
+            .reminder_interval_seconds
+            .flatten()
+            .is_some_and(|value| !(0..=MAX_REMINDER_INTERVAL_SECONDS).contains(&value))
+        {
+            errors.push((
+                "reminderIntervalSeconds",
+                format!("The reminder interval must be between 0 and {MAX_REMINDER_INTERVAL_SECONDS} seconds."),
+            ));
+        }
+
+        errors
+    }
+}
+
+/// Updates the alerting policy of a channel attached to `monitor`, keeping its triggered state.
+pub async fn update_alert_policy(
+    monitor: &Monitor,
+    channel_id: Uuid,
+    input: AlertPolicyInput,
+) -> laravel::Result<(NotificationChannel, MonitorNotificationChannel)> {
+    let errors = input.errors();
+    if !errors.is_empty() {
+        return Err(errors
+            .into_iter()
+            .fold(InvalidInput::new(), |invalid, (field, message)| {
+                invalid.with(field, message)
+            })
+            .into());
+    }
+
+    let link = monitor
+        .notification_channels()
+        .joined()
+        .get()
+        .await?
+        .into_iter()
+        .find(|link| link.model.id == channel_id)
+        .ok_or_else(|| {
+            laravel::Error::from(InvalidInput::new().with(
+                "channelId",
+                "That notification channel is not attached to this monitor.",
+            ))
+        })?;
+
+    let mut policy = link.join;
+    policy.failure_threshold = input.failure_threshold.unwrap_or(policy.failure_threshold);
+    policy.success_threshold = input.success_threshold.unwrap_or(policy.success_threshold);
+    policy.send_on_resolved = input.send_on_resolved.unwrap_or(policy.send_on_resolved);
+    if let Some(interval) = input.reminder_interval_seconds {
+        policy.reminder_interval_seconds = interval.filter(|seconds| *seconds > 0);
+    }
+
+    let values = MonitorNotificationChannel::values()
+        .failure_threshold(policy.failure_threshold)
+        .success_threshold(policy.success_threshold)
+        .send_on_resolved(policy.send_on_resolved)
+        .reminder_interval_seconds(policy.reminder_interval_seconds);
+    monitor
+        .notification_channels()
+        .update_join_row(&link.model, values)
+        .await?;
+
+    Ok((link.model, policy))
 }
 
 fn raw_config(

@@ -968,3 +968,147 @@ async fn managed_channels_cannot_be_deleted_together(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn old_settings_urls_redirect(app: Application) {
+    for (from, to) in [
+        ("general", ""),
+        ("api-tokens", ""),
+        ("notification-channels", "/channels"),
+        ("notification-channels/create", "/channels/create"),
+        ("notification-channels/abc/edit", "/channels/abc/edit"),
+    ] {
+        app.get(format!("/admin/settings/{from}"))
+            .await
+            .assert_redirect_to(format!("/admin/settings{to}"));
+    }
+}
+
+#[laravel::test]
+async fn the_monitor_form_saves_alert_policies_and_check_options(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let channel = channel(&app, "webhook", json!({ "url": "https://hooks.example.test/in" })).await?;
+    let mut form = json!({
+        "name": "Job", "type": "heartbeat", "interval_seconds": "60", "heartbeat_grace_seconds": "30",
+        "channel_ids": [channel.id],
+        "alert_policies": [{
+            "channel_id": channel.id, "failure_threshold": "2", "success_threshold": "1",
+            "send_on_resolved": false, "reminder_interval_seconds": "600",
+        }],
+    });
+
+    app.post("/admin/monitors").json(&form).await.assert_redirect();
+    let monitor = Monitor::query().first_or_fail().await?;
+    assert_eq!(monitor.heartbeat_grace_seconds, 30);
+    let base = format!("/admin/monitors/{}", monitor.id);
+
+    app.get(format!("{base}/edit"))
+        .await
+        .assert_inertia()
+        .equals("monitor.heartbeat_grace_seconds", 30)
+        .equals(
+            "monitor.alert_policies",
+            json!([{
+                "channel_id": channel.id, "failure_threshold": 2, "success_threshold": 1,
+                "send_on_resolved": false, "reminder_interval_seconds": 600,
+            }]),
+        );
+
+    form["alert_policies"][0]["failure_threshold"] = json!("0");
+    app.put(&base)
+        .json(&form)
+        .await
+        .assert_invalid(&["alert_policies.0.failure_threshold"]);
+
+    form["alert_policies"][0]["failure_threshold"] = json!("5");
+    form["alert_policies"][0]["reminder_interval_seconds"] = json!("");
+    app.put(&base).json(&form).await.assert_redirect_to(&base);
+    let link = monitor.notification_channels().joined().get().await?.remove(0).join;
+    assert_eq!((link.failure_threshold, link.reminder_interval_seconds), (5, None));
+
+    let mut udp = json!({
+        "name": "UDP", "type": "udp", "target": "udp://host.test:9",
+        "request_body": "xyz", "request_body_encoding": "hex",
+    });
+    app.post("/admin/monitors")
+        .json(&udp)
+        .await
+        .assert_invalid(&["request_body"]);
+    udp["request_body"] = json!("00ff");
+    app.post("/admin/monitors").json(&udp).await.assert_redirect();
+    let udp = Monitor::first_where(Monitor::name.eq("UDP")).await?.unwrap();
+    assert_eq!(udp.request_body_encoding, app::enums::BodyEncoding::Hex);
+
+    app.post("/admin/monitors")
+        .json(json!({ "name": "Mail", "type": "tls", "target": "mail.test:2525", "starttls": "smtp" }))
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .equals("monitor.starttls", "SMTP");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn new_conditions_are_validated_and_stored_ones_are_kept(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let monitor = monitor("API").await?;
+    create!(MonitorCondition {
+        monitor_id: monitor.id,
+        expression: "[LEGACY] == 1",
+        sort: 0,
+    })
+    .await?;
+    let base = format!("/admin/monitors/{}", monitor.id);
+    let form = |second: &str| json!({ "name": "API", "type": "http", "target": "https://example.com", "conditions": ["[LEGACY] == 1", second] });
+
+    app.put(&base)
+        .json(form("[BODY]status == ok"))
+        .await
+        .assert_invalid(&["conditions.1"]);
+    app.put(&base)
+        .json(form("has([BODY].status) == true"))
+        .await
+        .assert_redirect_to(&base);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn recent_checks_carry_their_error_and_probe(app: Application) -> laravel::Result<()> {
+    let probe = probe().await?;
+    let mut monitor = monitor("API").await?;
+    let result = ProbeResult {
+        success: false,
+        message: Some("Connection refused".into()),
+        ..ProbeResult::default()
+    };
+    record_check_result(&mut monitor, Some(probe.id), &result).await?;
+
+    app.get("/admin/monitors")
+        .await
+        .assert_inertia()
+        .equals("monitors.data.0.recent.0.message", "Connection refused")
+        .equals("monitors.data.0.recent.0.probe", "East");
+    app.get(format!("/admin/monitors/{}", monitor.id))
+        .await
+        .assert_inertia()
+        .equals("monitor.recent.0.message", "Connection refused")
+        .equals("monitor.recent.0.probe", "East");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn status_page_visibility_options_are_saved(app: Application) -> laravel::Result<()> {
+    let mut form = page_form("acme");
+    form["show_check_details"] = json!(true);
+    form["show_tags"] = json!(true);
+    form["show_maintenance_details"] = json!(true);
+    app.post("/admin/status-pages").json(form).await.assert_redirect();
+
+    let page = StatusPage::query().first_or_fail().await?;
+    assert!(page.show_check_details && page.show_tags && page.show_maintenance_details);
+
+    Ok(())
+}

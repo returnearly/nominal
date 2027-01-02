@@ -199,7 +199,7 @@ async fn uptime_reports_combine_results_and_day_aggregates(_app: Application) ->
     assert_eq!(summary.outages, 1);
     assert_eq!(
         summary.note.as_deref(),
-        Some("Data starts Dec 1, 2026; earlier checks were pruned.")
+        Some("Outages are counted from Dec 1, 2026; earlier checks were pruned.")
     );
 
     let view = summary.view_data();

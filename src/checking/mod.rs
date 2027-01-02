@@ -13,10 +13,12 @@ mod payload;
 mod ping;
 mod proxy_tunnel;
 mod proxy_url;
+mod redact;
 mod redis;
 mod redis_protocol;
 mod socket;
 mod socket_address;
+mod starttls;
 mod tls;
 
 pub use http::MAX_BODY_BYTES;
@@ -42,6 +44,8 @@ pub use outcome::{DnsOutcome, PingOutcome, ProbeResult, SocketOutcome};
 pub use ping::{IcmpThenTcpPingTransport, PingTransport};
 pub use proxy_tunnel::ProxyTunnel;
 pub use proxy_url::{ProxyConfig, ProxyUrl};
+pub use redact::redact_credentials;
+pub(crate) use redact::redact_unparsed;
 pub use redis::RespRedisTransport;
 pub use redis_protocol::{RedisProtocol, RespValue};
 pub use socket::{
@@ -49,7 +53,7 @@ pub use socket::{
     TokioUdpTransport, UdpTransport,
 };
 pub use socket_address::SocketAddress;
-pub use tls::{TlsOptions, certificate_expiry};
+pub use tls::{TlsOptions, certificate_expiry, trust_ca_bundle};
 pub use websocket::{StreamWebSocketTransport, WebSocketRequest, WebSocketTransport};
 pub use whois::{TcpWhoisTransport, WhoisClient, WhoisTransport};
 

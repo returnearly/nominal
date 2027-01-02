@@ -122,19 +122,39 @@ async fn prunes_results_past_each_monitors_retention(app: Application) -> larave
     for monitor in [&short, &long] {
         result(monitor, None, old, true, None).await?;
         result(monitor, None, recent, true, None).await?;
-        create!(CheckAggregate {
-            monitor_id: monitor.id,
-            period_start: old,
-            granularity: AggregateGranularity::Day,
-        })
-        .await?;
+        for (period_start, granularity) in [
+            (old, AggregateGranularity::Hour),
+            (old, AggregateGranularity::Day),
+            (at("2026-06-01T12:00:00Z"), AggregateGranularity::Hour),
+            (at("2026-06-01T12:00:00Z"), AggregateGranularity::Day),
+            (at("2025-06-01T12:00:00Z"), AggregateGranularity::Day),
+        ] {
+            create!(CheckAggregate {
+                monitor_id: monitor.id,
+                period_start,
+                granularity,
+            })
+            .await?;
+        }
     }
 
-    assert_eq!(prune_check_results().await?, 1);
+    let mut gone = monitor(30).await?;
+    result(&gone, None, recent, true, None).await?;
+    create!(CheckAggregate {
+        monitor_id: gone.id,
+        period_start: recent,
+        granularity: AggregateGranularity::Day,
+    })
+    .await?;
+    gone.soft_delete().await?;
+
+    assert_eq!(prune_check_results().await?, 2);
     assert_eq!(short.check_results().count().await?, 1);
     assert_eq!(long.check_results().count().await?, 2);
-    assert_eq!(short.check_aggregates().count().await?, 0);
-    assert_eq!(long.check_aggregates().count().await?, 1);
+    assert_eq!(short.check_aggregates().count().await?, 3);
+    assert_eq!(long.check_aggregates().count().await?, 3);
+    assert_eq!(gone.check_results().count().await?, 0);
+    assert_eq!(gone.check_aggregates().count().await?, 0);
 
     Ok(())
 }
