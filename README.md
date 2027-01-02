@@ -1,34 +1,304 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+![Nominal](public/images/logo.png)
 
-## About Laravel
+# Nominal
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+Database-backed endpoint monitoring. Gatus-shaped conditions, a built-in admin, GraphQL mutations, Prometheus metrics, Reverb live events.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+**[Documentation](https://staynominal.com/docs)**
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+![Nominal — Modern self-hosted monitoring](public/images/og.jpg)
 
-## Learning Laravel
+## Stack
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+- Rust with [Laravel for Rust](https://laravel.com/rust/docs), an Inertia and React admin, async-graphql, Sanctum-compatible API tokens, and Reverb
+- Docker: one Debian image with a single `nominal` binary for the web server, workers, scheduler, and Reverb
+- Monitors: HTTP/HTTPS, GraphQL, ICMP ping, TCP, DNS, TLS, heartbeat, UDP, WebSocket, MySQL, Redis, and PostgreSQL
+- Proxies: per-monitor HTTP/SOCKS URL for HTTP, GraphQL, TCP, TLS, WebSocket, and Redis; `HTTP_PROXY` / `ALL_PROXY` for HTTP checks and notification webhooks
+- Conditions: `[STATUS]`, `[BODY]`, `[REDIRECT]`, `[RESPONSE_TIME]`, `[IP]`, `[CONNECTED]`, `[CERTIFICATE_EXPIRATION]`, `[DOMAIN_EXPIRATION]`, `[DNS_RCODE]`
+- Notifications: mail, Slack, Teams, Discord webhook, generic webhook, PagerDuty, browser (Web Push)
+- Public status pages: multiple branded pages, custom domains, incidents, optional password
+- Terraform provider: [`returnearly/terraform-provider-nominal`](https://github.com/returnearly/terraform-provider-nominal)
+- Laravel client: [`returnearly/laravel-nominal`](https://github.com/returnearly/laravel-nominal) (queue heartbeats + `Schedule::monitorWithNominal()`)
 
-## Code of Conduct
+## Quick start
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+You need Rust 1.99 or newer, Node 24, and the OpenSSL development headers.
 
-## Security Vulnerabilities
+```bash
+cp .env.example .env
+npm install
+cargo run -- key:generate
+cargo run -- migrate --seed
+cargo run -- nominal:ensure-admin
+npm run dev
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+`nominal:ensure-admin` creates `admin@nominal.local` and prints its password once. `npm run dev` starts the server, a queue worker, and Vite.
+
+Admin: [http://localhost:8000/admin](http://localhost:8000/admin)
+
+Notification channels, probes, users, and API tokens live under **Settings**.
+
+Create a GraphQL/Terraform token from Settings → API Tokens, or:
+
+```bash
+cargo run -- nominal:token admin@nominal.local
+```
+
+To run checks on their schedule and get live updates, start the scheduler and Reverb in other terminals:
+
+```bash
+cargo run -- schedule:work
+cargo run -- reverb:start
+```
+
+To dispatch due checks once, run `cargo run -- nominal:dispatch-due-checks`.
+
+## Interface auth
+
+`INTERFACE_AUTH` controls the admin only. GraphQL always uses API tokens.
+
+| Value | Behavior |
+| --- | --- |
+| `login` | Email and password (default). `nominal:ensure-admin` creates the first login. |
+| `none` | No login page. Visitors are signed in as `operator@nominal.local` (created on first visit). |
+| `cloudflare` | [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/). Every request needs a valid user JWT, and SSO users are created on first request. Service tokens are rejected. |
+
+Cloudflare Access:
+
+```env
+INTERFACE_AUTH=cloudflare
+CLOUDFLARE_ZERO_TRUST_ENABLED=true
+CLOUDFLARE_TEAM_DOMAIN=https://returnearly.cloudflareaccess.com
+CLOUDFLARE_ADMIN_AUD=your-application-aud-tag
+```
+
+The origin must sit behind Cloudflare Tunnel (or equivalent). A valid Access JWT is a bearer credential.
+
+## Reverse proxies
+
+Nominal trusts `X-Forwarded-*` headers from loopback, private, and shared (`100.64.0.0/10`) networks. That covers Docker, Railway, and a proxy on the same host. If your proxy connects from a public address, set `TRUSTED_PROXIES` to its addresses or CIDR ranges. `*` trusts every caller and `none` trusts nobody. Login throttling uses the client IP these headers report. Custom status page domains that arrive only in `X-Forwarded-Host` also depend on it.
+
+## API-managed resources
+
+`NOMINAL_API_MANAGED=true` locks monitor and notification-channel create, edit, and delete in the admin. GraphQL and API tokens stay available so Terraform can manage those records. Pause, resume, and maintenance stay available in the admin.
+
+## GraphQL
+
+`POST /graphql` with a bearer token (`nominal nominal:token you@example.com`). Tokens issued by Sanctum in the PHP version keep working.
+
+```graphql
+mutation {
+  createMonitor(input: {
+    name: "API"
+    type: Http
+    target: "https://example.com/health"
+    conditions: ["[STATUS] == 200"]
+  }) { id }
+}
+```
+
+`[BODY] == pat(*healthy*)` matches a substring in the raw response. `[REDIRECT]` is the `Location` header when follow redirects is off, or the final URL when it is on:
+
+```graphql
+mutation {
+  createMonitor(input: {
+    name: "Login redirect"
+    type: Http
+    target: "https://example.com/login"
+    followRedirects: false
+    conditions: ["[STATUS] == 302", "[REDIRECT] == pat(https://example.com/app/*)"]
+  }) { id }
+}
+```
+
+GraphQL monitors wrap `requestBody` as `{"query": "..."}` and default to POST:
+
+```graphql
+mutation {
+  createMonitor(input: {
+    name: "Countries"
+    type: GraphQL
+    target: "https://countries.trevorblades.com/"
+    requestBody: "{ __typename }"
+    conditions: ["[STATUS] == 200", "has([BODY].errors) == false"]
+  }) { id }
+}
+```
+
+Unauthenticated clients receive GraphQL `errors[]`. HTTP status is still 200 — Terraform maps those errors as failed applies.
+
+A query may nest 15 levels and select 5,000 fields, and one batched request may carry 50 operations.
+
+Database monitors take a connection URL, log in, and run a version/status query (`SHOW TABLES` / public tables / Redis `INFO` and `DBSIZE`). Optional `requestBody` is custom SQL or a Redis command:
+
+```graphql
+mutation {
+  createMonitor(input: {
+    name: "Primary Postgres"
+    type: Postgres
+    target: "postgres://monitor:secret@db.example.com:5432/app"
+    conditions: ["[CONNECTED] == true", "has([BODY].version) == true"]
+  }) { id }
+}
+```
+
+Notification channels take `name`, `type`, and the nested input for that type (`mail`, `slack`, `microsoftTeams`, `discord`, `webhook`, `pagerduty`):
+
+```graphql
+mutation {
+  createNotificationChannel(input: {
+    name: "Ops Slack"
+    type: Slack
+    slack: { webhookUrl: "https://hooks.slack.com/services/T/B/xxx" }
+  }) {
+    id
+    slack { webhookUrl }
+  }
+}
+```
+
+## Status pages
+
+Nominal’s dashboard is admin-only. Publish one or more public status pages (Uptime Kuma-style) instead of using the dashboard as the status page (Gatus-style).
+
+Each page can:
+
+- List a subset of monitors, with optional public names (targets hidden by default)
+- Use a custom domain, logo, favicon, theme, footer, and CSS
+- Optionally require a password
+- Show incidents and scheduled maintenance with a public timeline
+
+Path URL: `/status/{slug}`. Custom domain: CNAME the hostname to Nominal; the page is served at `/` on that host.
+
+GraphQL: `createStatusPage`, `createIncident`, `addIncidentUpdate`.
+
+## Reverb
+
+The admin subscribes to live events over Reverb and refreshes when a check finishes. It polls every 10s if the WebSocket is down.
+
+The server passes Reverb settings to the browser at runtime. When the app publishes to an internal `REVERB_HOST`, set `REVERB_CLIENT_HOST`, `REVERB_CLIENT_PORT`, and `REVERB_CLIENT_SCHEME` to the public address.
+
+Live events are broadcast on:
+
+- `private-monitors`
+- `private-monitors.{uuid}`
+
+Payloads: `MonitorStatusUpdated`, `CheckCompleted`. `/broadcasting/auth` accepts the admin session.
+
+Public status pages keep a meta refresh (`refresh_seconds`) — they are unauthenticated, so they do not use the private monitor channels.
+
+Reverb through Cloudflare needs extra setup; GraphQL HTTP does not.
+
+## Prometheus
+
+`GET /metrics` — Redis/cache-backed counters and gauges, prefix `nominal_`. Labels: `monitor`, `type`, `success`, `region`.
+
+## Badges
+
+Public SVG and JSON badges for each monitor — the same first-class integration Gatus, Healthchecks, and Uptime Kuma expose. Served from `/embed` so they can be allowlisted independently of `/api` (e.g. through a firewall).
+
+```
+GET /embed/badges/{id}/status.svg
+GET /embed/badges/{id}/status.json
+GET /embed/badges/{id}/uptime/{period}/badge.svg
+GET /embed/badges/{id}/uptime/{period}
+GET /embed/badges/{id}/latency/{period}/badge.svg
+GET /embed/badges/{id}/latency/{period}
+```
+
+Periods: `1h`, `24h`, `7d`, `30d` (any `{n}h` / `{n}d` up to 90 days). Omit the period to default to `24h`. JSON is [Shields.io endpoint](https://shields.io/badges/endpoint-badge) compatible (`schemaVersion`, `label`, `message`, `color`).
+
+```md
+![status](https://nominal.example/embed/badges/{id}/status.svg)
+```
+
+Copy URLs and markdown from the monitor page.
+
+## Workers and queues
+
+`deploy/railway/worker.sh` listens to `heartbeats`, `alerts`, `checks.$PROBE_REGION`, and `default`, in that order. It runs `NOMINAL_WORKER_CONCURRENCY` jobs at once (20 by default) and raises `DB_MAX_CONNECTIONS` to match unless you set it. `NOMINAL_WORKER_QUEUES` replaces the list. Keep at least one worker on `heartbeats` and `alerts`.
+
+Each monitor and probe has at most one check queued or running. Monitor timeouts are capped at 120 seconds, and checks read the first 10 MiB of a response body. Alerts go out as separate jobs and retry up to three times.
+
+## Multi-region workers
+
+Each probe has a queue such as `checks.us-east`. Workers set `PROBE_REGION=us-east` and listen to `checks.us-east`. SQLite is single-node only; use MySQL or Postgres for multiple writers.
+
+ICMP inside Docker needs `cap_add: [NET_RAW]`. Ping falls back to TCP 443/80 when ICMP is blocked.
+
+## Error reporting
+
+[Sentry](https://docs.sentry.io/platforms/rust/) reports unhandled errors and panics from the web app, queue workers, scheduler, and Reverb process when `SENTRY_LARAVEL_DSN` is set. Leave it unset and Sentry stays off, including in local development and tests.
+
+```env
+SENTRY_LARAVEL_DSN=https://<key>@o<orgId>.ingest.sentry.io/<projectId>
+```
+
+Tracing stays off until `SENTRY_TRACES_SAMPLE_RATE` is set. `SENTRY_SEND_DEFAULT_PII` defaults to false. `nominal sentry:test` sends a test error.
+
+## Docker
+
+```bash
+docker compose up --build
+```
+
+The admin is on [http://localhost:8000](http://localhost:8000) (container port 8080) with `INTERFACE_AUTH=none`. A one-off `migrate` service prepares the SQLite database and generates an `APP_KEY` in the `sqlite-data` volume. Set `APP_KEY` and `INTERFACE_AUTH` in your shell to override them.
+
+The worker, scheduler, and Reverb use the same image with different scripts from `deploy/railway/`. Set `NOMINAL_PROCESS` to `web`, `worker`, `scheduler`, or `reverb` so the health check fits the process. Extra regional workers copy `worker` and change `PROBE_REGION`.
+
+Production images (`linux/amd64` and `linux/arm64`) are published to the GitHub Container Registry on every push to `master` (`latest`) and on version tags:
+
+```bash
+docker pull ghcr.io/returnearly/nominal:latest
+```
+
+The package is public. If the first publish lands as private, set visibility to **Public** once under the repo's Packages settings.
+
+## Railway
+
+`.railway/railway.ts` is the project template: web, check worker, scheduler, Reverb, Postgres, and Redis. Apply it from a checkout of this repo:
+
+```bash
+npm install
+railway login
+railway init --name nominal
+railway config plan
+railway config apply
+```
+
+Railway clones this repo at `master` and builds `docker/Dockerfile` for each app service. The web service migrates and ensures the default `checks.local` probe before it serves traffic. The first time it boots, it creates `admin@nominal.local` and prints the password in the web service logs. Later boots leave that login alone.
+
+Ping checks fall back to TCP. Railway containers have no raw ICMP socket.
+
+## Upgrading from the PHP version
+
+The Rust app runs on an existing PostgreSQL or SQLite database. Users, passwords, API tokens, monitors, and encrypted settings carry over.
+
+1. Back up the database. The migration can't be reversed.
+2. Stop the PHP workers and scheduler.
+3. Keep the same `APP_KEY`, which decrypts stored headers and channel settings.
+4. Move `DB_URL` (or the separate `DB_*` values) to `DATABASE_URL` and remove `DB_CONNECTION`. Move `REDIS_*` to `REDIS_URL`, and set `LOG_CHANNEL=stderr`.
+5. Point start commands at `/app/deploy/railway/` instead of `/var/www/html/deploy/railway/`. On Railway, reapply `.railway/railway.ts`.
+6. Run `nominal migrate --force`.
+
+The migration recreates the queue, cache, and session tables, so queued jobs, failed jobs, cached values, and sessions are dropped and everyone signs in again.
+
+## Development
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+DATABASE_URL=postgres://postgres:password@127.0.0.1:5432/laravel cargo test
+npm run types:check
+npm run check
+npm run build
+```
+
+The test user needs permission to create databases, because the concurrency and upgrade tests use their own. `docker/smoke-test.sh` boots Compose from a prebuilt `returnearly/nominal:local` image and waits for a monitor to be checked.
 
 ## License
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Copyright © 2026 Return Early.
+
+Nominal is licensed under the [Elastic License 2.0](LICENSE) (source-available, not OSI open source). You may self-host it and run it for your own business, including for-profit internal use. You may not offer Nominal to third parties as a hosted or managed service.

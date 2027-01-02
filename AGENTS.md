@@ -21,7 +21,7 @@ Nominal is an uptime monitor built with Laravel for Rust. The admin uses Inertia
 
 ## Commands
 
-- Run tests: `cargo test` with `DATABASE_URL` pointing at PostgreSQL (filter by name, e.g. `cargo test posts`)
+- Run tests: `cargo test` with `DATABASE_URL` pointing at PostgreSQL (filter by name, e.g. `cargo test heartbeat`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
