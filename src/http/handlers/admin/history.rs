@@ -1,11 +1,13 @@
+use laravel::db::Order;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use super::list::{Sort, both, search};
 use super::monitor_choices;
-use crate::models::{CheckResult, ConditionResult};
+use crate::models::{CheckResult, ConditionResult, Monitor};
 
 pub const PER_PAGE: u64 = 50;
 
@@ -51,15 +53,52 @@ pub struct HistoryFilters {
     #[validate(one_of(["1", "0"]))]
     success: Option<String>,
     monitor_id: Option<Uuid>,
+    #[validate(max_length(200))]
+    q: Option<String>,
+    sort: Option<String>,
+    #[validate(one_of(["asc", "desc"]))]
+    dir: Option<String>,
+}
+
+/// Orders check results newest first unless the list asks otherwise.
+pub fn order(filters: &HistoryFilters) -> [Order; 2] {
+    let sort = Sort::new(
+        filters.sort.as_deref(),
+        filters.dir.as_deref(),
+        &["checked_at", "monitor", "latency_ms"],
+        ("checked_at", true),
+    );
+    let order = match sort.column {
+        "monitor" => {
+            let name = || {
+                Monitor::query()
+                    .filter(Monitor::id.eq(CheckResult::monitor_id))
+                    .select_column(Monitor::name)
+            };
+            (name().asc(), name().desc())
+        }
+        "latency_ms" => both!(CheckResult::latency_ms),
+        _ => both!(CheckResult::checked_at),
+    };
+
+    [sort.order(order), sort.order(both!(CheckResult::id))]
 }
 
 pub async fn index(Query(filters): Query<HistoryFilters>) -> laravel::Result<Page> {
+    let [primary, tiebreak] = order(&filters);
     let results = CheckResult::query()
         .with((CheckResult::monitor, CheckResult::probe))
+        .filter(search(filters.q.as_deref()).map(|q| {
+            CheckResult::monitor_id.is_in(
+                Monitor::query()
+                    .filter(Monitor::name.contains(q))
+                    .select_column(Monitor::id),
+            )
+        }))
         .filter(CheckResult::success.eq_if_some(filters.success.as_deref().map(|success| success == "1")))
         .filter(CheckResult::monitor_id.eq_if_some(filters.monitor_id))
-        .order_by(CheckResult::checked_at.desc())
-        .order_by(CheckResult::id.desc())
+        .order_by(primary)
+        .order_by(tiebreak)
         .simple_paginate(PER_PAGE)
         .await?
         .appends(&filters)

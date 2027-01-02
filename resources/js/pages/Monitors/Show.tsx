@@ -19,7 +19,7 @@ import {
 import AdminLayout from '@/layouts/AdminLayout';
 import { useResourceForm } from '@/lib/form';
 import { date, dateTime, duration, uptime } from '@/lib/format';
-import type { CheckRow, Choice, MonitorCard, Paginated, Point, Uptime } from '@/types';
+import type { ListFilters, CheckRow, Choice, MonitorCard, Paginated, Point, Uptime } from '@/types';
 
 type Detail = MonitorCard & {
     method: string | null;
@@ -91,11 +91,13 @@ export default function Show({
     history,
     trend,
     hourly,
+    filters,
 }: {
     monitor: Detail;
     history: Paginated<CheckRow>;
     trend: Point[];
     hourly: boolean;
+    filters: ListFilters;
 }) {
     const { apiManaged } = usePage().props.nominal;
     const base = `/admin/monitors/${monitor.id}`;
@@ -213,7 +215,10 @@ export default function Show({
                     )}
                     <div className="flex flex-col gap-3">
                         <h2 className="font-semibold">Check history</h2>
-                        <CheckTable checks={history.data} />
+                        <CheckTable
+                            checks={history.data}
+                            sorting={{ path: base, filters, fallback: ['checked_at', 'desc'] }}
+                        />
                         <Pagination page={history} />
                     </div>
                 </div>

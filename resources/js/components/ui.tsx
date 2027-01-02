@@ -1,8 +1,9 @@
 import { Link, router } from '@inertiajs/react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { cloneElement, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { ago, dateTime } from '@/lib/format';
-import type { MonitorStatus, Paginated } from '@/types';
+import { applyFilters } from '@/lib/form';
+import { ago, dateTime, plural } from '@/lib/format';
+import type { MonitorStatus, Paginated, Sorting } from '@/types';
 
 export const API_MANAGED_NOTICE =
     'Monitors and notification channels are managed through the API. Create, edit, and delete are turned off in the admin.';
@@ -97,27 +98,160 @@ export function Empty({ children }: { children: ReactNode }) {
     return <div className="nm-muted px-6 py-12 text-center text-sm">{children}</div>;
 }
 
-export function Table({ columns, empty, children }: { columns: string[]; empty?: ReactNode; children: ReactNode[] }) {
+/** A table heading. `sort` names the column the server sorts by, and `desc` sorts largest first. */
+export type Column = string | { label: string; sort: string; desc?: boolean };
+
+export function Heading({ column, sorting }: { column: Column; sorting?: Sorting }) {
+    if (typeof column === 'string' || !sorting) {
+        return <th scope="col">{typeof column === 'string' ? column : column.label}</th>;
+    }
+    const { path, filters, fallback } = sorting;
+    const [current, direction] = filters.sort ? [filters.sort, filters.dir ?? 'asc'] : fallback;
+    const active = current === column.sort;
+    const next = active ? (direction === 'asc' ? 'desc' : 'asc') : column.desc ? 'desc' : 'asc';
+
+    return (
+        <th scope="col" aria-sort={active ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}>
+            <button
+                type="button"
+                className={`inline-flex cursor-pointer items-center gap-1 hover:text-nm-cream ${active ? 'text-nm-cream' : ''}`}
+                onClick={() => applyFilters(path, { ...filters, sort: column.sort, dir: next })}
+            >
+                {column.label}
+                <span aria-hidden="true" className={active ? '' : 'opacity-40'}>
+                    {active ? (direction === 'asc' ? '↑' : '↓') : '↕'}
+                </span>
+            </button>
+        </th>
+    );
+}
+
+export function SearchBox({
+    path,
+    filters,
+    label,
+}: {
+    path: string;
+    filters: Record<string, string | null>;
+    label: string;
+}) {
+    const [search, setSearch] = useState(filters.q ?? '');
+
+    useEffect(() => {
+        if (search.trim() === (filters.q ?? '')) {
+            return;
+        }
+        const timer = setTimeout(() => applyFilters(path, { ...filters, q: search.trim() }), 300);
+        return () => clearTimeout(timer);
+    }, [search, filters, path]);
+
+    return (
+        <input
+            type="search"
+            aria-label={label}
+            placeholder={label}
+            maxLength={200}
+            className="nm-input min-w-56 flex-1"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+        />
+    );
+}
+
+/** Lets rows be selected and deleted together. Each row's `key` is the ID sent to `href`. */
+type Bulk = { href: string; noun: string; names: Record<string, string>; body?: string };
+
+export function Table({
+    columns,
+    empty,
+    sorting,
+    bulk,
+    children,
+}: {
+    columns: Column[];
+    empty?: ReactNode;
+    sorting?: Sorting;
+    bulk?: Bulk;
+    children: ReactNode[];
+}) {
+    const [picked, setPicked] = useState<string[]>([]);
+    const ids = bulk ? Object.keys(bulk.names) : [];
+    const selected = ids.filter((id) => picked.includes(id));
+    const all = ids.length > 0 && selected.length === ids.length;
+
     if (children.length === 0) {
         return (
             <div className="nm-panel">
-                <Empty>{empty ?? 'Nothing here yet.'}</Empty>
+                <Empty>{sorting?.filters.q ? 'Nothing matches this search.' : (empty ?? 'Nothing here yet.')}</Empty>
             </div>
         );
     }
     return (
         <div className="nm-panel overflow-x-auto">
+            {bulk && selected.length > 0 && (
+                <div className="flex items-center gap-3 border-b border-nm-celadon/10 bg-nm-forest px-4 py-2 text-sm">
+                    <span>{selected.length} selected</span>
+                    <Action
+                        small
+                        variant="danger"
+                        method="delete"
+                        href={bulk.href}
+                        data={{ ids: selected }}
+                        onSuccess={() => setPicked([])}
+                        label="Delete selected"
+                        confirm={{ title: `Delete ${plural(selected.length, bulk.noun)}?`, body: bulk.body }}
+                    />
+                </div>
+            )}
             <table className="nm-table">
                 <thead>
                     <tr>
-                        {columns.map((column, index) => (
-                            <th key={index} scope="col">
-                                {column}
+                        {bulk && (
+                            <th scope="col" className="w-0">
+                                <input
+                                    type="checkbox"
+                                    className="align-middle"
+                                    aria-label="Select all"
+                                    checked={all}
+                                    onChange={() => setPicked(all ? [] : ids)}
+                                />
                             </th>
+                        )}
+                        {columns.map((column, index) => (
+                            <Heading key={index} column={column} sorting={sorting} />
                         ))}
                     </tr>
                 </thead>
-                <tbody>{children}</tbody>
+                <tbody>
+                    {bulk
+                        ? children.map((row) => {
+                              if (!isValidElement<{ children: ReactNode }>(row)) {
+                                  return row;
+                              }
+                              const id = String(row.key);
+                              return cloneElement(
+                                  row,
+                                  undefined,
+                                  <td>
+                                      <input
+                                          type="checkbox"
+                                          className="align-middle"
+                                          aria-label={`Select ${bulk.names[id]}`}
+                                          checked={selected.includes(id)}
+                                          onChange={(event) =>
+                                              setPicked(
+                                                  event.target.checked
+                                                      ? [...selected, id]
+                                                      : selected.filter((other) => other !== id),
+                                              )
+                                          }
+                                      />
+                                  </td>,
+                                  row.props.children,
+                              );
+                          })
+                        : children}
+                </tbody>
             </table>
         </div>
     );
@@ -207,15 +341,28 @@ type ActionProps = {
     confirm?: { title: string; body?: string };
     variant?: 'ghost' | 'danger' | 'primary';
     small?: boolean;
+    data?: Record<string, string[]>;
+    onSuccess?: () => void;
 };
 
-export function Action({ href, method = 'post', label, confirm, variant = 'ghost', small }: ActionProps) {
+export function Action({
+    href,
+    method = 'post',
+    label,
+    confirm,
+    variant = 'ghost',
+    small,
+    data,
+    onSuccess,
+}: ActionProps) {
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const run = () =>
         router.visit(href, {
             method,
+            data,
+            onSuccess,
             preserveScroll: true,
             onStart: () => setBusy(true),
             onFinish: () => {

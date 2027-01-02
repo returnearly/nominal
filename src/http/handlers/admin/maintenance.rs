@@ -4,6 +4,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use super::list::{ListQuery, both};
 use super::{FormErrors, PER_PAGE, known_monitors, monitor_choices, toast};
 use crate::actions::{MaintenanceWindowInput, end_maintenance_window, save_maintenance_window};
 use crate::models::{MaintenanceWindow, Monitor};
@@ -25,13 +26,20 @@ fn editable(window: &MaintenanceWindow) -> bool {
     matches!(window.phase(), "active" | "scheduled")
 }
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["starts_at", "title"], ("starts_at", true));
+
     let windows = MaintenanceWindow::query()
         .with_count(MaintenanceWindow::monitors)
-        .order_by(MaintenanceWindow::starts_at.desc())
-        .order_by(MaintenanceWindow::id.desc())
+        .filter(filters.search().map(|q| MaintenanceWindow::title.contains(q)))
+        .order_by(sort.order(match sort.column {
+            "title" => both!(MaintenanceWindow::title),
+            _ => both!(MaintenanceWindow::starts_at),
+        }))
+        .order_by(sort.order(both!(MaintenanceWindow::id)))
         .paginate(PER_PAGE)
         .await?
+        .appends(&filters)
         .map(|window| WindowRow {
             id: window.id,
             phase: window.phase(),
@@ -44,7 +52,7 @@ pub async fn index() -> laravel::Result<Page> {
             applies_to_all: window.applies_to_all,
         });
 
-    Ok(inertia::render("Maintenance/Index", props! { windows }))
+    Ok(inertia::render("Maintenance/Index", props! { windows, filters }))
 }
 
 #[derive(Serialize)]

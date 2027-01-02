@@ -1,9 +1,9 @@
 import { Link } from '@inertiajs/react';
 
-import { Action, Badge, DeleteAction, Pagination, RowActions, Table } from '@/components/ui';
+import { Action, Badge, DeleteAction, Pagination, RowActions, Table, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { dateTime, plural } from '@/lib/format';
-import type { Paginated } from '@/types';
+import type { ListFilters, Paginated } from '@/types';
 
 type Row = {
     id: string;
@@ -24,7 +24,7 @@ const PHASES: Record<string, [string, string]> = {
     cancelled: ['Cancelled', 'gray'],
 };
 
-export default function Index({ windows }: { windows: Paginated<Row> }) {
+export default function Index({ windows, filters }: { windows: Paginated<Row>; filters: ListFilters }) {
     return (
         <AdminLayout
             title="Maintenance"
@@ -34,7 +34,21 @@ export default function Index({ windows }: { windows: Paginated<Row> }) {
                 </Link>
             }
         >
-            <Table columns={['Title', 'Phase', 'Monitors', 'Starts', 'Ends', '']} empty="No maintenance windows.">
+            <div className="flex">
+                <SearchBox path="/admin/maintenance" filters={filters} label="Search maintenance windows" />
+            </div>
+            <Table
+                sorting={{ path: '/admin/maintenance', filters, fallback: ['starts_at', 'desc'] }}
+                columns={[
+                    { label: 'Title', sort: 'title' },
+                    'Phase',
+                    'Monitors',
+                    { label: 'Starts', sort: 'starts_at', desc: true },
+                    'Ends',
+                    '',
+                ]}
+                empty="No maintenance windows."
+            >
                 {windows.data.map((window) => {
                     const base = `/admin/maintenance/${window.id}`;
                     const [label, color] = PHASES[window.phase] ?? [window.phase, 'gray'];

@@ -54,6 +54,7 @@ pub fn routes(route: &mut Router) {
             route.get("/status-pages", admin::status_pages::index);
             route.get("/status-pages/create", admin::status_pages::create);
             route.post("/status-pages", admin::status_pages::store);
+            route.delete("/status-pages", admin::status_pages::destroy_many);
             route.get("/status-pages/{status_page}/edit", admin::status_pages::edit);
             route.put("/status-pages/{status_page}", admin::status_pages::update);
             route.delete("/status-pages/{status_page}", admin::status_pages::destroy);
@@ -61,6 +62,7 @@ pub fn routes(route: &mut Router) {
             route.get("/incidents", admin::incidents::index);
             route.get("/incidents/create", admin::incidents::create);
             route.post("/incidents", admin::incidents::store);
+            route.delete("/incidents", admin::incidents::destroy_many);
             route.get("/incidents/{incident}/edit", admin::incidents::edit);
             route.put("/incidents/{incident}", admin::incidents::update);
             route.delete("/incidents/{incident}", admin::incidents::destroy);
@@ -96,6 +98,7 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/channels", admin::channels::index);
             route.get("/settings/channels/create", admin::channels::create);
             route.post("/settings/channels", admin::channels::store);
+            route.delete("/settings/channels", admin::channels::destroy_many);
             route.get("/settings/channels/{notification_channel}/edit", admin::channels::edit);
             route.put("/settings/channels/{notification_channel}", admin::channels::update);
             route.delete("/settings/channels/{notification_channel}", admin::channels::destroy);
@@ -116,6 +119,7 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/probes", admin::probes::index);
             route.get("/settings/probes/create", admin::probes::create);
             route.post("/settings/probes", admin::probes::store);
+            route.delete("/settings/probes", admin::probes::destroy_many);
             route.get("/settings/probes/{probe}/edit", admin::probes::edit);
             route.put("/settings/probes/{probe}", admin::probes::update);
             route.delete("/settings/probes/{probe}", admin::probes::destroy);

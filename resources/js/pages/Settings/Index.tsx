@@ -23,6 +23,9 @@ type Props = {
 export default function Index({ general, tokens, users }: Props) {
     const { props, flash } = usePage();
     const [creating, setCreating] = useState(false);
+    const [search, setSearch] = useState('');
+    const needle = search.trim().toLowerCase();
+    const shown = tokens.filter((row) => `${row.name} ${row.user ?? ''}`.toLowerCase().includes(needle));
     const [dismissed, setDismissed] = useState<string | null>(null);
     const token = flash.token && flash.token !== dismissed ? flash.token : null;
     const form = useResourceForm('/admin/settings/tokens', null, {
@@ -62,8 +65,21 @@ export default function Index({ general, tokens, users }: Props) {
                         Create token
                     </button>
                 </div>
-                <Table columns={['Name', 'User', 'Last used', 'Created', '']} empty="No API tokens yet.">
-                    {tokens.map((row) => (
+                {tokens.length > 0 && (
+                    <input
+                        type="search"
+                        aria-label="Search tokens"
+                        placeholder="Search tokens"
+                        className="nm-input"
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                    />
+                )}
+                <Table
+                    columns={['Name', 'User', 'Last used', 'Created', '']}
+                    empty={tokens.length > 0 ? 'Nothing matches this search.' : 'No API tokens yet.'}
+                >
+                    {shown.map((row) => (
                         <tr key={row.id}>
                             <td className="font-semibold">{row.name}</td>
                             <td>{row.user ?? '—'}</td>

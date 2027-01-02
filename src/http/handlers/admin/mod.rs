@@ -2,6 +2,7 @@ pub mod auth;
 pub mod channels;
 pub mod history;
 pub mod incidents;
+mod list;
 pub mod maintenance;
 pub mod monitors;
 pub mod probes;

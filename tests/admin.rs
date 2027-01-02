@@ -772,3 +772,199 @@ async fn live_updates_use_the_public_reverb_address(app: Application) {
         .await
         .assert_ok();
 }
+
+#[laravel::test]
+async fn lists_can_be_searched_and_sorted(app: Application) -> laravel::Result<()> {
+    for (name, day, latency_ms) in [("Alpha", "01", 300), ("Zulu", "02", 100)] {
+        let slug = name.to_lowercase();
+        let monitor = monitor(name).await?;
+        create!(CheckResult {
+            monitor: &monitor,
+            checked_at: format!("2026-12-{day}T10:00:00Z").parse::<laravel::time::Timestamp>()?,
+            success: true,
+            latency_ms,
+        })
+        .await?;
+        create!(Probe {
+            slug: &slug,
+            name,
+            queue: "checks",
+        })
+        .await?;
+        create!(User {
+            name,
+            email: format!("{slug}@example.com"),
+            password: "password",
+        })
+        .await?;
+        app.post("/admin/settings/channels")
+            .json(json!({ "name": name, "type": "webhook", "minimum_open_seconds": "0", "config": { "url": "https://hooks.example.test/in" } }))
+            .await
+            .assert_redirect();
+
+        let mut form = page_form(&slug);
+        form["name"] = json!(name);
+        app.post("/admin/status-pages").json(form).await.assert_redirect();
+        let page = StatusPage::query()
+            .filter(StatusPage::slug.eq(&slug))
+            .first_or_fail()
+            .await?;
+
+        app.post("/admin/incidents")
+            .json(json!({
+                "status_page_id": page.id, "title": name, "status": "investigating", "impact": "major",
+                "started_at": format!("2026-12-{day}T10:00:00Z"), "resolved_at": null, "monitor_ids": [], "updates": [],
+            }))
+            .await
+            .assert_redirect();
+        app.post("/admin/maintenance")
+            .json(json!({
+                "title": name, "message": "", "starts_at": format!("2099-01-{day}T10:00:00Z"),
+                "ends_at": null, "applies_to_all": true, "monitor_ids": [],
+            }))
+            .await
+            .assert_redirect();
+        app.post("/admin/scheduled-reports")
+            .json(json!({
+                "name": name, "enabled": true, "type": "uptime", "cadence": "weekly", "send_time": "09:30",
+                "weekday": "3", "day_of_month": 1, "scope": "all", "recipients": ["ops@example.com"],
+                "monitor_ids": [], "tags": [],
+            }))
+            .await
+            .assert_redirect();
+    }
+
+    for (path, list, field, sorts) in [
+        (
+            "monitors",
+            "monitors",
+            "name",
+            &["name", "last_status_changed_at", "created_at"][..],
+        ),
+        (
+            "history",
+            "results",
+            "monitor_name",
+            &["monitor", "checked_at", "latency_ms"],
+        ),
+        ("incidents", "incidents", "title", &["title", "started_at"]),
+        ("maintenance", "windows", "title", &["title", "starts_at"]),
+        ("scheduled-reports", "reports", "name", &["name", "next_run_at"]),
+        ("status-pages", "pages", "name", &["name", "updated_at"]),
+        ("settings/channels", "channels", "name", &["name", "updated_at"]),
+        ("settings/probes", "probes", "name", &["name", "slug"]),
+        ("settings/users", "users", "name", &["name", "email", "created_at"]),
+    ] {
+        let first = format!("{list}.data.0.{field}");
+        app.get(format!("/admin/{path}?q=zul"))
+            .await
+            .assert_inertia()
+            .has_count(&format!("{list}.data"), 1)
+            .equals(&first, "Zulu")
+            .equals("filters.q", "zul");
+        app.get(format!("/admin/{path}?sort={}&dir=desc", sorts[0]))
+            .await
+            .assert_inertia()
+            .equals(&first, "Zulu");
+        app.get(format!("/admin/{path}?sort={}&dir=asc", sorts[0]))
+            .await
+            .assert_inertia()
+            .equals(&first, "Alpha");
+
+        for sort in sorts.iter().chain(&["password"]) {
+            app.get(format!("/admin/{path}?sort={sort}&dir=desc")).await.assert_ok();
+        }
+    }
+
+    app.get("/admin/history?sort=latency_ms&dir=desc")
+        .await
+        .assert_inertia()
+        .equals("results.data.0.latency_ms", 300);
+    app.get("/admin/incidents?sort=started_at&dir=asc")
+        .await
+        .assert_inertia()
+        .equals("incidents.data.0.title", "Alpha");
+
+    let monitor = Monitor::query().first_or_fail().await?;
+    app.get(format!("/admin/monitors/{}?sort=latency_ms&dir=asc", monitor.id))
+        .await
+        .assert_inertia()
+        .equals("filters.sort", "latency_ms")
+        .has_count("history.data", 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn selected_rows_can_be_deleted_together(app: Application) -> laravel::Result<()> {
+    let kept = probe().await?;
+    let mut probes = Vec::new();
+    for slug in ["one", "two"] {
+        let probe = create!(Probe {
+            slug,
+            name: slug,
+            queue: "checks",
+        })
+        .await?;
+        probes.push(probe.id);
+    }
+
+    app.delete("/admin/settings/probes")
+        .json(json!({ "ids": [] }))
+        .await
+        .assert_invalid(&["ids"]);
+    app.delete("/admin/settings/probes")
+        .from("/admin/settings/probes?q=o")
+        .json(json!({ "ids": probes }))
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .equals("filters.q", "o")
+        .flash("toast.message", "Deleted 2 probes.");
+    assert_eq!(Probe::query().pluck(Probe::id).await?, [kept.id]);
+
+    let channel = channel(&app, "webhook", json!({ "url": "https://hooks.example.test/in" })).await?;
+    let page = status_page(&app, "acme", &[]).await?;
+    let incident = create!(Incident {
+        status_page: &page,
+        title: "Outage",
+        status: IncidentStatus::Investigating,
+        impact: app::enums::IncidentImpact::Major,
+        started_at: laravel::now(),
+    })
+    .await?;
+
+    for (path, id) in [
+        ("settings/channels", channel.id),
+        ("incidents", incident.id),
+        ("status-pages", page.id),
+    ] {
+        app.delete(format!("/admin/{path}"))
+            .json(json!({ "ids": [id] }))
+            .await
+            .assert_redirect();
+    }
+    assert_eq!(NotificationChannel::query().count().await?, 0);
+    assert_eq!(Incident::query().count().await?, 0);
+    assert_eq!(StatusPage::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = managed_app)]
+async fn managed_channels_cannot_be_deleted_together(app: Application) -> laravel::Result<()> {
+    let channel = create!(NotificationChannel {
+        name: "Ops",
+        channel_type: app::enums::NotificationChannelType::Webhook,
+        config: r#"{"url":"https://hooks.example.test/in"}"#,
+    })
+    .await?;
+
+    app.delete("/admin/settings/channels")
+        .json(json!({ "ids": [channel.id] }))
+        .await
+        .assert_forbidden();
+    assert_eq!(NotificationChannel::query().count().await?, 1);
+
+    Ok(())
+}

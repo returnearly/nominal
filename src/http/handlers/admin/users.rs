@@ -4,18 +4,31 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create as insert, update as change};
 use laravel::prelude::*;
 
+use super::list::{ListQuery, both};
 use super::{PER_PAGE, interface_auth, toast};
 use crate::enums::InterfaceAuth;
 use crate::models::{PersonalAccessToken, User};
 
-pub async fn index() -> laravel::Result<Page> {
-    let users = User::query()
-        .order_by(User::name.asc())
-        .order_by(User::id.asc())
-        .paginate(PER_PAGE)
-        .await?;
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["name", "email", "created_at"], ("name", false));
 
-    Ok(inertia::render("Users/Index", props! { users }))
+    let users = User::query()
+        .filter(
+            filters
+                .search()
+                .map(|q| User::name.contains(q) | User::email.contains(q)),
+        )
+        .order_by(sort.order(match sort.column {
+            "email" => both!(User::email),
+            "created_at" => both!(User::created_at),
+            _ => both!(User::name),
+        }))
+        .order_by(sort.order(both!(User::id)))
+        .paginate(PER_PAGE)
+        .await?
+        .appends(&filters);
+
+    Ok(inertia::render("Users/Index", props! { users, filters }))
 }
 
 pub async fn create() -> Page {

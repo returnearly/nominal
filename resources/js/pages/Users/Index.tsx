@@ -1,10 +1,16 @@
 import { Link, usePage } from '@inertiajs/react';
 
-import { Badge, DeleteAction, Notice, Pagination, RowActions, Table, Time } from '@/components/ui';
+import { Badge, DeleteAction, Notice, Pagination, RowActions, Table, Time, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
-import type { Paginated, SharedUser } from '@/types';
+import type { ListFilters, Paginated, SharedUser } from '@/types';
 
-export default function Index({ users }: { users: Paginated<SharedUser & { created_at: string }> }) {
+export default function Index({
+    users,
+    filters,
+}: {
+    users: Paginated<SharedUser & { created_at: string }>;
+    filters: ListFilters;
+}) {
     const { auth } = usePage().props;
 
     return (
@@ -22,7 +28,18 @@ export default function Index({ users }: { users: Paginated<SharedUser & { creat
                     accounts don't control who can reach the admin.
                 </Notice>
             )}
-            <Table columns={['Name', 'Email', 'Created', '']}>
+            <div className="flex">
+                <SearchBox path="/admin/settings/users" filters={filters} label="Search users" />
+            </div>
+            <Table
+                sorting={{ path: '/admin/settings/users', filters, fallback: ['name', 'asc'] }}
+                columns={[
+                    { label: 'Name', sort: 'name' },
+                    { label: 'Email', sort: 'email' },
+                    { label: 'Created', sort: 'created_at', desc: true },
+                    '',
+                ]}
+            >
                 {users.data.map((user) => (
                     <tr key={user.id}>
                         <td>

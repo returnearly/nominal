@@ -1,9 +1,9 @@
 import { Link } from '@inertiajs/react';
 import { Fragment, useState } from 'react';
 
-import { Badge, Empty, StatusBadge } from '@/components/ui';
+import { Badge, type Column, Empty, Heading, StatusBadge } from '@/components/ui';
 import { ago, dateTime, latency, uptime } from '@/lib/format';
-import type { CheckRow, MonitorCard as Card, Point } from '@/types';
+import type { CheckRow, MonitorCard as Card, Point, Sorting } from '@/types';
 
 export function Heartbeat({ checks, tall }: { checks: Point[]; tall?: boolean }) {
     const bars = checks.slice(-40);
@@ -186,9 +186,25 @@ export function LatencyChart({ points }: { points: Point[] }) {
     );
 }
 
-export function CheckTable({ checks, showMonitor }: { checks: CheckRow[]; showMonitor?: boolean }) {
+export function CheckTable({
+    checks,
+    showMonitor,
+    sorting,
+}: {
+    checks: CheckRow[];
+    showMonitor?: boolean;
+    sorting?: Sorting;
+}) {
     const [open, setOpen] = useState<string | null>(null);
-    const columns = ['Result', ...(showMonitor ? ['Monitor'] : []), 'Latency', 'HTTP', 'Probe', 'Message', 'Checked'];
+    const columns: Column[] = [
+        'Result',
+        ...(showMonitor ? [{ label: 'Monitor', sort: 'monitor' }] : []),
+        { label: 'Latency', sort: 'latency_ms', desc: true },
+        'HTTP',
+        'Probe',
+        'Message',
+        { label: 'Checked', sort: 'checked_at', desc: true },
+    ];
 
     return (
         <div className="nm-panel overflow-x-auto">
@@ -198,10 +214,8 @@ export function CheckTable({ checks, showMonitor }: { checks: CheckRow[]; showMo
                 <table className="nm-table">
                     <thead>
                         <tr>
-                            {columns.map((column) => (
-                                <th key={column} scope="col">
-                                    {column}
-                                </th>
+                            {columns.map((column, index) => (
+                                <Heading key={index} column={column} sorting={sorting} />
                             ))}
                         </tr>
                     </thead>

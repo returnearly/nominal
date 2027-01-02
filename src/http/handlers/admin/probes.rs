@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde::Serialize;
 
+use super::list::{ListQuery, Selection, both, deleted};
 use super::{PER_PAGE, toast};
 use crate::actions::apply_probe_to_monitors;
 use crate::models::Probe;
@@ -19,13 +20,24 @@ struct ProbeRow {
     monitor_count: u64,
 }
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["name", "slug"], ("name", false));
+
     let probes = Probe::query()
         .with_count(Probe::monitors)
-        .order_by(Probe::name.asc())
-        .order_by(Probe::id.asc())
+        .filter(
+            filters
+                .search()
+                .map(|q| Probe::name.contains(q) | Probe::slug.contains(q)),
+        )
+        .order_by(sort.order(match sort.column {
+            "slug" => both!(Probe::slug),
+            _ => both!(Probe::name),
+        }))
+        .order_by(sort.order(both!(Probe::id)))
         .paginate(PER_PAGE)
         .await?
+        .appends(&filters)
         .map(|probe| ProbeRow {
             id: probe.id,
             monitor_count: probe.monitors.count(),
@@ -36,7 +48,7 @@ pub async fn index() -> laravel::Result<Page> {
             is_default: probe.is_default,
         });
 
-    Ok(inertia::render("Probes/Index", props! { probes }))
+    Ok(inertia::render("Probes/Index", props! { probes, filters }))
 }
 
 pub async fn create() -> Page {
@@ -132,4 +144,10 @@ pub async fn destroy(probe: Probe) -> laravel::Result<Redirect> {
     probe.delete().await?;
 
     toast("Probe deleted.", redirect!(index))
+}
+
+pub async fn destroy_many(Valid(selection): Valid<Selection>) -> laravel::Result<Redirect> {
+    let count = Probe::query().filter(Probe::id.is_in(selection.ids)).delete().await?;
+
+    deleted(count, "probe", "probes")
 }

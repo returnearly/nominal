@@ -5,6 +5,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use super::list::{Selection, Sort, both, deleted, search};
 use super::{Choice, FormErrors, PER_PAGE, choices, toast};
 use crate::actions::{IncidentInput, save_incident};
 use crate::enums::{IncidentImpact, IncidentStatus};
@@ -47,6 +48,11 @@ impl IncidentRow {
 pub struct IncidentFilters {
     status: Option<IncidentStatus>,
     status_page_id: Option<Uuid>,
+    #[validate(max_length(200))]
+    q: Option<String>,
+    sort: Option<String>,
+    #[validate(one_of(["asc", "desc"]))]
+    dir: Option<String>,
 }
 
 fn statuses() -> Vec<Choice> {
@@ -54,16 +60,29 @@ fn statuses() -> Vec<Choice> {
 }
 
 pub async fn index(Query(filters): Query<IncidentFilters>) -> laravel::Result<Page> {
-    let incidents = Incident::query()
-        .with(Incident::status_page)
-        .filter(Incident::status.eq_if_some(filters.status))
-        .filter(Incident::status_page_id.eq_if_some(filters.status_page_id))
-        .order_by(Incident::started_at.desc())
-        .order_by(Incident::id.desc())
-        .paginate(PER_PAGE)
-        .await?
-        .appends(&filters)
-        .map(IncidentRow::new);
+    let sort = Sort::new(
+        filters.sort.as_deref(),
+        filters.dir.as_deref(),
+        &["started_at", "title"],
+        ("started_at", true),
+    );
+    let incidents =
+        Incident::query()
+            .with(Incident::status_page)
+            .filter(search(filters.q.as_deref()).map(|q| {
+                Incident::title.contains(q) | Incident::status_page.exists_where(StatusPage::name.contains(q))
+            }))
+            .filter(Incident::status.eq_if_some(filters.status))
+            .filter(Incident::status_page_id.eq_if_some(filters.status_page_id))
+            .order_by(sort.order(match sort.column {
+                "title" => both!(Incident::title),
+                _ => both!(Incident::started_at),
+            }))
+            .order_by(sort.order(both!(Incident::id)))
+            .paginate(PER_PAGE)
+            .await?
+            .appends(&filters)
+            .map(IncidentRow::new);
     let pages: Vec<Choice> = StatusPage::query()
         .order_by(StatusPage::name.asc())
         .get()
@@ -296,4 +315,13 @@ pub async fn destroy(incident: Incident) -> laravel::Result<Redirect> {
     incident.delete().await?;
 
     toast("Incident deleted.", redirect!(index))
+}
+
+pub async fn destroy_many(Valid(selection): Valid<Selection>) -> laravel::Result<Redirect> {
+    let count = Incident::query()
+        .filter(Incident::id.is_in(selection.ids))
+        .delete()
+        .await?;
+
+    deleted(count, "incident", "incidents")
 }

@@ -4,6 +4,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use super::list::{ListQuery, both};
 use super::{FormErrors, PER_PAGE, all_tags, choices, known_monitors, monitor_choices, toast, toast_error};
 use crate::actions::{ScheduledReportInput, save_scheduled_report, send_scheduled_report};
 use crate::enums::{ScheduledReportCadence, ScheduledReportScope, ScheduledReportType};
@@ -23,12 +24,19 @@ struct ReportRow {
     last_error: Option<String>,
 }
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["name", "next_run_at"], ("name", false));
+
     let reports = ScheduledReport::query()
-        .order_by(ScheduledReport::name.asc())
-        .order_by(ScheduledReport::id.asc())
+        .filter(filters.search().map(|q| ScheduledReport::name.contains(q)))
+        .order_by(sort.order(match sort.column {
+            "next_run_at" => both!(ScheduledReport::next_run_at),
+            _ => both!(ScheduledReport::name),
+        }))
+        .order_by(sort.order(both!(ScheduledReport::id)))
         .paginate(PER_PAGE)
         .await?
+        .appends(&filters)
         .map(|report| ReportRow {
             id: report.id,
             schedule: report.schedule_label(),
@@ -42,7 +50,7 @@ pub async fn index() -> laravel::Result<Page> {
             last_error: report.last_error,
         });
 
-    Ok(inertia::render("ScheduledReports/Index", props! { reports }))
+    Ok(inertia::render("ScheduledReports/Index", props! { reports, filters }))
 }
 
 #[derive(Serialize)]

@@ -1,12 +1,36 @@
 import { Link } from '@inertiajs/react';
 
 import { Badge, DeleteAction, RowActions, Table, Time } from '@/components/ui';
-import type { IncidentRow } from '@/types';
+import type { IncidentRow, Sorting } from '@/types';
 
-export function IncidentTable({ incidents, showPage }: { incidents: IncidentRow[]; showPage?: boolean }) {
+export function IncidentTable({
+    incidents,
+    showPage,
+    sorting,
+}: {
+    incidents: IncidentRow[];
+    showPage?: boolean;
+    sorting?: Sorting;
+}) {
     return (
         <Table
-            columns={['Incident', ...(showPage ? ['Status page'] : []), 'Status', 'Impact', 'Started', 'Resolved', '']}
+            columns={[
+                { label: 'Incident', sort: 'title' },
+                ...(showPage ? ['Status page'] : []),
+                'Status',
+                'Impact',
+                { label: 'Started', sort: 'started_at', desc: true },
+                'Resolved',
+                '',
+            ]}
+            sorting={sorting}
+            bulk={
+                sorting && {
+                    href: '/admin/incidents',
+                    noun: 'incident',
+                    names: Object.fromEntries(incidents.map((incident) => [incident.id, incident.title])),
+                }
+            }
             empty="No incidents."
         >
             {incidents.map((incident) => (

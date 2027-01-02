@@ -1,11 +1,11 @@
 import { Select } from '@/components/form';
 import { CheckTable } from '@/components/monitors';
-import { Pagination } from '@/components/ui';
+import { Pagination, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { applyFilters } from '@/lib/form';
-import type { CheckRow, Choice, Paginated } from '@/types';
+import type { ListFilters, CheckRow, Choice, Paginated } from '@/types';
 
-type Filters = { success: string | null; monitor_id: string | null };
+type Filters = ListFilters & { success: string | null; monitor_id: string | null };
 
 export default function Index({
     results,
@@ -19,6 +19,7 @@ export default function Index({
     return (
         <AdminLayout title="History">
             <div className="flex flex-wrap gap-3">
+                <SearchBox path="/admin/history" filters={filters} label="Search by monitor name" />
                 <div className="w-64">
                     <Select
                         ariaLabel="Monitor"
@@ -41,7 +42,11 @@ export default function Index({
                     />
                 </div>
             </div>
-            <CheckTable checks={results.data} showMonitor />
+            <CheckTable
+                checks={results.data}
+                showMonitor
+                sorting={{ path: '/admin/history', filters, fallback: ['checked_at', 'desc'] }}
+            />
             <Pagination page={results} />
         </AdminLayout>
     );

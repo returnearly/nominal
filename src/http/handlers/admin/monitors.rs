@@ -9,7 +9,9 @@ use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 
+use super::history::HistoryFilters;
 use super::history::{self, CheckRow};
+use super::list::{Sort, both};
 use super::{Choice, FormErrors, all_tags, api_managed, choices, ensure_writable, live, toast, toast_error};
 use crate::actions::{
     MAX_TIMEOUT_SECONDS, MaintenanceWindowInput, MonitorInput, MonitorUptime, TrendPoint, clear_monitor_statistics,
@@ -169,12 +171,21 @@ pub struct MonitorFilters {
     tag: Option<String>,
     #[validate(max_length(200))]
     q: Option<String>,
+    sort: Option<String>,
+    #[validate(one_of(["asc", "desc"]))]
+    dir: Option<String>,
 }
 
 pub async fn index(Query(filters): Query<MonitorFilters>) -> laravel::Result<Page> {
     let maintenance = Maintenance::load().await?;
     let tags = all_tags().await?;
 
+    let sort = Sort::new(
+        filters.sort.as_deref(),
+        filters.dir.as_deref(),
+        &["name", "last_status_changed_at", "created_at"],
+        ("name", false),
+    );
     let search = filters.q.as_deref().map(str::trim).filter(|q| !q.is_empty()).map(|q| {
         let needle = q.to_lowercase();
 
@@ -193,8 +204,12 @@ pub async fn index(Query(filters): Query<MonitorFilters>) -> laravel::Result<Pag
         .filter(Monitor::monitor_type.eq_if_some(filters.monitor_type))
         .filter(filters.tag.as_deref().map(Monitor::tagged))
         .filter(search)
-        .order_by(Monitor::name.asc())
-        .order_by(Monitor::id.asc())
+        .order_by(sort.order(match sort.column {
+            "last_status_changed_at" => both!(Monitor::last_status_changed_at),
+            "created_at" => both!(Monitor::created_at),
+            _ => both!(Monitor::name),
+        }))
+        .order_by(sort.order(both!(Monitor::id)))
         .paginate(PER_PAGE)
         .await?
         .appends(&filters);
@@ -288,7 +303,7 @@ async fn conditions(monitor: &Monitor) -> laravel::Result<Vec<String>> {
         .await
 }
 
-pub async fn show(monitor: Monitor) -> laravel::Result<Page> {
+pub async fn show(monitor: Monitor, Query(filters): Query<HistoryFilters>) -> laravel::Result<Page> {
     laravel::abort_if(monitor.is_trashed(), 404)?;
 
     let uptime = compute_monitor_uptime(&[monitor.id])
@@ -361,13 +376,15 @@ pub async fn show(monitor: Monitor) -> laravel::Result<Page> {
         direct_maintenance,
     };
 
+    let [primary, tiebreak] = history::order(&filters);
     let history = CheckResult::query()
         .with((CheckResult::monitor, CheckResult::probe))
         .filter(CheckResult::monitor_id.eq(monitor.id))
-        .order_by(CheckResult::checked_at.desc())
-        .order_by(CheckResult::id.desc())
+        .order_by(primary)
+        .order_by(tiebreak)
         .simple_paginate(history::PER_PAGE)
         .await?
+        .appends(&filters)
         .map(CheckRow::new);
 
     let channel = format!("monitors.{}", monitor.id);
@@ -379,6 +396,7 @@ pub async fn show(monitor: Monitor) -> laravel::Result<Page> {
             history => live(history, &channel)?,
             trend => live(trend, &channel)?,
             hourly,
+            filters,
         },
     ))
 }

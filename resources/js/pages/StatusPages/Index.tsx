@@ -1,8 +1,8 @@
 import { Link } from '@inertiajs/react';
 
-import { Badge, DeleteAction, Pagination, RowActions, Table, Time } from '@/components/ui';
+import { Badge, DeleteAction, Pagination, RowActions, Table, Time, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
-import type { Paginated } from '@/types';
+import type { ListFilters, Paginated } from '@/types';
 
 type Row = {
     id: string;
@@ -16,7 +16,7 @@ type Row = {
     updated_at: string;
 };
 
-export default function Index({ pages }: { pages: Paginated<Row> }) {
+export default function Index({ pages, filters }: { pages: Paginated<Row>; filters: ListFilters }) {
     return (
         <AdminLayout
             title="Status pages"
@@ -26,8 +26,24 @@ export default function Index({ pages }: { pages: Paginated<Row> }) {
                 </Link>
             }
         >
+            <div className="flex">
+                <SearchBox path="/admin/status-pages" filters={filters} label="Search status pages" />
+            </div>
             <Table
-                columns={['Name', 'Status', 'Custom domain', 'Monitors', 'Updated', '']}
+                sorting={{ path: '/admin/status-pages', filters, fallback: ['name', 'asc'] }}
+                bulk={{
+                    href: '/admin/status-pages',
+                    noun: 'status page',
+                    names: Object.fromEntries(pages.data.map((page) => [page.id, page.name])),
+                }}
+                columns={[
+                    { label: 'Name', sort: 'name' },
+                    'Status',
+                    'Custom domain',
+                    'Monitors',
+                    { label: 'Updated', sort: 'updated_at', desc: true },
+                    '',
+                ]}
                 empty="No status pages yet."
             >
                 {pages.data.map((page) => (

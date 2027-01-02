@@ -6,6 +6,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use super::incidents::IncidentRow;
+use super::list::{ListQuery, Selection, both, deleted};
 use super::{FormErrors, PER_PAGE, choices, known_monitors, monitor_choices, toast};
 use crate::actions::{StatusPageInput, StatusPageListingInput, save_status_page};
 use crate::enums::StatusPageTheme;
@@ -24,13 +25,22 @@ struct PageRow {
     updated_at: Timestamp,
 }
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["name", "updated_at"], ("name", false));
+
     let pages = StatusPage::query()
         .with_count(StatusPage::monitors)
-        .order_by(StatusPage::name.asc())
-        .order_by(StatusPage::id.asc())
+        .filter(filters.search().map(|q| {
+            StatusPage::name.contains(q) | StatusPage::slug.contains(q) | StatusPage::custom_domain.contains(q)
+        }))
+        .order_by(sort.order(match sort.column {
+            "updated_at" => both!(StatusPage::updated_at),
+            _ => both!(StatusPage::name),
+        }))
+        .order_by(sort.order(both!(StatusPage::id)))
         .paginate(PER_PAGE)
         .await?
+        .appends(&filters)
         .map(|page| PageRow {
             id: page.id,
             path: page.path(),
@@ -43,7 +53,7 @@ pub async fn index() -> laravel::Result<Page> {
             updated_at: page.updated_at,
         });
 
-    Ok(inertia::render("StatusPages/Index", props! { pages }))
+    Ok(inertia::render("StatusPages/Index", props! { pages, filters }))
 }
 
 #[derive(Serialize)]
@@ -307,4 +317,13 @@ pub async fn destroy(status_page: StatusPage) -> laravel::Result<Redirect> {
     status_page.delete().await?;
 
     toast("Status page deleted.", redirect!(index))
+}
+
+pub async fn destroy_many(Valid(selection): Valid<Selection>) -> laravel::Result<Redirect> {
+    let count = StatusPage::query()
+        .filter(StatusPage::id.is_in(selection.ids))
+        .delete()
+        .await?;
+
+    deleted(count, "status page", "status pages")
 }

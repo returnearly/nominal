@@ -117,3 +117,12 @@ export type IncidentRow = {
     started_at: string;
     resolved_at: string | null;
 };
+
+export type ListFilters = { q: string | null; sort: string | null; dir: string | null };
+
+/** How a list is sorted, and where changing it goes. */
+export type Sorting = {
+    path: string;
+    filters: Record<string, string | null>;
+    fallback: [column: string, direction: 'asc' | 'desc'];
+};

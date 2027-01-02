@@ -9,6 +9,7 @@ use laravel::validation::{InvalidInput, ValidRequest};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::list::{ListQuery, Selection, both, deleted};
 use super::{FormErrors, PER_PAGE, api_managed, ensure_writable, toast, toast_error};
 use crate::actions::{
     NotificationChannelInput, PushDeviceInput, regenerate_browser_channel_keys, save_notification_channel,
@@ -29,13 +30,20 @@ struct ChannelRow {
     updated_at: Timestamp,
 }
 
-pub async fn index() -> laravel::Result<Page> {
+pub async fn index(Query(filters): Query<ListQuery>) -> laravel::Result<Page> {
+    let sort = filters.sort(&["name", "updated_at"], ("name", false));
+
     let channels = NotificationChannel::query()
         .with_count(NotificationChannel::monitors)
-        .order_by(NotificationChannel::name.asc())
-        .order_by(NotificationChannel::id.asc())
+        .filter(filters.search().map(|q| NotificationChannel::name.contains(q)))
+        .order_by(sort.order(match sort.column {
+            "updated_at" => both!(NotificationChannel::updated_at),
+            _ => both!(NotificationChannel::name),
+        }))
+        .order_by(sort.order(both!(NotificationChannel::id)))
         .paginate(PER_PAGE)
         .await?
+        .appends(&filters)
         .map(|channel| ChannelRow {
             id: channel.id,
             type_label: channel.channel_type.label(),
@@ -46,7 +54,7 @@ pub async fn index() -> laravel::Result<Page> {
             name: channel.name,
         });
 
-    Ok(inertia::render("Channels/Index", props! { channels }))
+    Ok(inertia::render("Channels/Index", props! { channels, filters }))
 }
 
 #[derive(Serialize)]
@@ -301,4 +309,14 @@ pub async fn unsubscribe(
     unsubscribe_push_device(&notification_channel, &device.to_string()).await?;
 
     toast("Device removed.", Redirect::back())
+}
+
+pub async fn destroy_many(Valid(selection): Valid<Selection>) -> laravel::Result<Redirect> {
+    ensure_writable()?;
+    let count = NotificationChannel::query()
+        .filter(NotificationChannel::id.is_in(selection.ids))
+        .delete()
+        .await?;
+
+    deleted(count, "channel", "channels")
 }

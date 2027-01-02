@@ -6,9 +6,15 @@ import { MonitorCard } from '@/components/monitors';
 import { API_MANAGED_NOTICE, Empty, Notice, Pagination, STATUS } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { applyFilters } from '@/lib/form';
-import type { Choice, MonitorCard as Card, MonitorStats, MonitorStatus, Paginated } from '@/types';
+import type { ListFilters, Choice, MonitorCard as Card, MonitorStats, MonitorStatus, Paginated } from '@/types';
 
-type Filters = { status: string | null; type: string | null; tag: string | null; q: string | null };
+type Filters = ListFilters & { status: string | null; type: string | null; tag: string | null };
+
+const SORTS: Choice[] = [
+    { value: 'name:desc', label: 'Name Z–A' },
+    { value: 'last_status_changed_at:desc', label: 'Recently changed' },
+    { value: 'created_at:desc', label: 'Newest first' },
+];
 
 const ORDER: MonitorStatus[] = ['up', 'down', 'maintenance', 'pending', 'paused'];
 
@@ -28,7 +34,7 @@ export default function Index({
     const { apiManaged } = usePage().props.nominal;
     const [search, setSearch] = useState(filters.q ?? '');
     const filter = (change: Partial<Filters>) => applyFilters('/admin/monitors', { ...filters, q: search, ...change });
-    const filtered = Object.values(filters).some(Boolean);
+    const filtered = Boolean(filters.status || filters.type || filters.tag || filters.q);
 
     useEffect(() => {
         if (search.trim() === (filters.q ?? '')) {
@@ -105,13 +111,25 @@ export default function Index({
                         />
                     </div>
                 )}
+                <div className="w-48">
+                    <Select
+                        ariaLabel="Sort"
+                        placeholder="Name A–Z"
+                        options={SORTS}
+                        value={filters.sort ? `${filters.sort}:${filters.dir}` : null}
+                        onChange={(value) => {
+                            const [sort = null, dir = null] = value ? value.split(':') : [];
+                            filter({ sort, dir });
+                        }}
+                    />
+                </div>
                 {filtered && (
                     <button
                         type="button"
                         className="nm-btn nm-btn-ghost"
                         onClick={() => {
                             setSearch('');
-                            applyFilters('/admin/monitors', {});
+                            applyFilters('/admin/monitors', { sort: filters.sort, dir: filters.dir });
                         }}
                     >
                         Clear filters

@@ -1,8 +1,8 @@
 import { Link } from '@inertiajs/react';
 
-import { Badge, DeleteAction, Pagination, RowActions, Table } from '@/components/ui';
+import { Badge, DeleteAction, Pagination, RowActions, Table, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
-import type { Paginated } from '@/types';
+import type { ListFilters, Paginated } from '@/types';
 
 type Row = {
     id: string;
@@ -14,7 +14,7 @@ type Row = {
     monitor_count: number;
 };
 
-export default function Index({ probes }: { probes: Paginated<Row> }) {
+export default function Index({ probes, filters }: { probes: Paginated<Row>; filters: ListFilters }) {
     return (
         <AdminLayout
             title="Probes"
@@ -24,7 +24,26 @@ export default function Index({ probes }: { probes: Paginated<Row> }) {
                 </Link>
             }
         >
-            <Table columns={['Name', 'Slug', 'Queue', 'Monitors', 'Status', '']} empty="No probes yet.">
+            <div className="flex">
+                <SearchBox path="/admin/settings/probes" filters={filters} label="Search probes" />
+            </div>
+            <Table
+                sorting={{ path: '/admin/settings/probes', filters, fallback: ['name', 'asc'] }}
+                bulk={{
+                    href: '/admin/settings/probes',
+                    noun: 'probe',
+                    names: Object.fromEntries(probes.data.map((probe) => [probe.id, probe.name])),
+                }}
+                columns={[
+                    { label: 'Name', sort: 'name' },
+                    { label: 'Slug', sort: 'slug' },
+                    'Queue',
+                    'Monitors',
+                    'Status',
+                    '',
+                ]}
+                empty="No probes yet."
+            >
                 {probes.data.map((probe) => (
                     <tr key={probe.id}>
                         <td>

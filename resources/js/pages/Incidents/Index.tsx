@@ -2,12 +2,12 @@ import { Link } from '@inertiajs/react';
 
 import { Select } from '@/components/form';
 import { IncidentTable } from '@/components/incidents';
-import { Pagination } from '@/components/ui';
+import { Pagination, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
 import { applyFilters } from '@/lib/form';
-import type { Choice, IncidentRow, Paginated } from '@/types';
+import type { ListFilters, Choice, IncidentRow, Paginated } from '@/types';
 
-type Filters = { status: string | null; status_page_id: string | null };
+type Filters = ListFilters & { status: string | null; status_page_id: string | null };
 
 export default function Index({
     incidents,
@@ -30,6 +30,7 @@ export default function Index({
             }
         >
             <div className="flex flex-wrap gap-3">
+                <SearchBox path="/admin/incidents" filters={filters} label="Search incidents" />
                 <div className="w-48">
                     <Select
                         ariaLabel="Status"
@@ -49,7 +50,11 @@ export default function Index({
                     />
                 </div>
             </div>
-            <IncidentTable incidents={incidents.data} showPage />
+            <IncidentTable
+                incidents={incidents.data}
+                showPage
+                sorting={{ path: '/admin/incidents', filters, fallback: ['started_at', 'desc'] }}
+            />
             <Pagination page={incidents} />
         </AdminLayout>
     );

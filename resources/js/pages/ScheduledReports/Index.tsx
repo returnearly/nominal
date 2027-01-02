@@ -1,8 +1,8 @@
 import { Link } from '@inertiajs/react';
 
-import { Action, Badge, DeleteAction, Pagination, RowActions, Table, Time } from '@/components/ui';
+import { Action, Badge, DeleteAction, Pagination, RowActions, Table, Time, SearchBox } from '@/components/ui';
 import AdminLayout from '@/layouts/AdminLayout';
-import type { Paginated } from '@/types';
+import type { ListFilters, Paginated } from '@/types';
 
 type Row = {
     id: string;
@@ -17,7 +17,7 @@ type Row = {
     last_error: string | null;
 };
 
-export default function Index({ reports }: { reports: Paginated<Row> }) {
+export default function Index({ reports, filters }: { reports: Paginated<Row>; filters: ListFilters }) {
     return (
         <AdminLayout
             title="Scheduled reports"
@@ -27,7 +27,22 @@ export default function Index({ reports }: { reports: Paginated<Row> }) {
                 </Link>
             }
         >
-            <Table columns={['Name', 'Schedule', 'Scope', 'To', 'Next', 'Last sent', '']} empty="No scheduled reports.">
+            <div className="flex">
+                <SearchBox path="/admin/scheduled-reports" filters={filters} label="Search reports" />
+            </div>
+            <Table
+                sorting={{ path: '/admin/scheduled-reports', filters, fallback: ['name', 'asc'] }}
+                columns={[
+                    { label: 'Name', sort: 'name' },
+                    'Schedule',
+                    'Scope',
+                    'To',
+                    { label: 'Next', sort: 'next_run_at' },
+                    'Last sent',
+                    '',
+                ]}
+                empty="No scheduled reports."
+            >
                 {reports.data.map((report) => (
                     <tr key={report.id}>
                         <td>
