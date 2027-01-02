@@ -1,5 +1,8 @@
 use app::enums::{IncidentImpact, IncidentStatus, MonitorStatus, MonitorType};
-use app::models::{CheckResult, Incident, IncidentUpdate, MaintenanceWindow, Monitor, StatusPage, StatusPageMonitor};
+use app::models::{
+    CheckResult, ConditionResult, Incident, IncidentUpdate, MaintenanceWindow, Monitor, Probe, StatusPage,
+    StatusPageMonitor,
+};
 use laravel::db::Json;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -96,6 +99,66 @@ async fn renders_a_published_page_without_monitor_targets(app: Application) -> l
         .assert_see("core")
         .assert_dont_see("Internal API")
         .assert_dont_see("https://secret.internal/health");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn monitor_tiles_show_recent_checks_with_details(app: Application) -> laravel::Result<()> {
+    let mut page = page("Acme Status", "acme").await?;
+    laravel::model::update!(page { show_targets: true }).await?;
+    let api = monitor("API", MonitorStatus::Down, &["core"]).await?;
+    let mut off = monitor("Worker", MonitorStatus::Up, &[]).await?;
+    laravel::model::update!(off { enabled: false }).await?;
+    list(&page, &api, None).await?;
+    list(&page, &off, None).await?;
+    let probe = create!(Probe {
+        slug: "east",
+        name: "US East",
+        queue: "checks.east",
+    })
+    .await?;
+
+    create!(CheckResult {
+        monitor_id: api.id,
+        probe_id: probe.id,
+        checked_at: at("2026-12-01T10:00:00"),
+        success: true,
+        latency_ms: 1500,
+    })
+    .await?;
+    create!(CheckResult {
+        monitor_id: api.id,
+        probe_id: probe.id,
+        checked_at: at("2026-12-01T10:01:00"),
+        success: false,
+        message: "Unexpected status",
+        condition_results: Json(vec![ConditionResult {
+            expression: "[STATUS] == 200".into(),
+            passed: false,
+            actual: 503.into(),
+        }]),
+    })
+    .await?;
+
+    let response = app.get("/status/acme").await;
+    response
+        .assert_ok()
+        .assert_see_html(r#"<li class="nm-tag">core</li>"#)
+        .assert_see_html("<span>https://secret.internal/health</span>")
+        .assert_see_html(r#"data-status="down""#)
+        .assert_see("Unhealthy")
+        .assert_see_html(r#"data-status="disabled""#)
+        .assert_see_html(r#"<span data-check="up" class="nm-beat-up">"#)
+        .assert_see_html(r#"<span data-check="down" class="nm-beat-down">"#)
+        .assert_see_html(r#"datetime="2026-12-01T10:01:00+00:00" data-local-time="datetime""#)
+        .assert_see_html("<span>1.5s</span>")
+        .assert_see_html("<span>n/a</span>")
+        .assert_see_html("<span>Unexpected status</span>")
+        .assert_see_html("<span>US East</span>")
+        .assert_see("✗ [STATUS] == 200")
+        .assert_see_html(r#"<div class="nm-range">"#);
+    assert_eq!(response.text().matches(r#"data-check="empty""#).count(), 78);
 
     Ok(())
 }
