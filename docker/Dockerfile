@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS assets
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS assets
 
 WORKDIR /app
 
